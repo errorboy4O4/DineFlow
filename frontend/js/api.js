@@ -125,6 +125,10 @@ const api = {
         });
     },
 
+    logout() {
+        return this.request('/manager/logout', { method: 'POST' }).catch(() => null);
+    },
+
     getManagerSettings() {
         return this.request('/manager/settings');
     },

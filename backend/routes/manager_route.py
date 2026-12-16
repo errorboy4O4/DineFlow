@@ -5,7 +5,6 @@ from services.order_service import approve_order_batch, reject_order_batch
 from services.inventory_service import get_available_dishes
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
-import jwt
 from datetime import datetime, timedelta
 import os
 import uuid
@@ -13,7 +12,7 @@ from services.close_request_store import clear_close_request
 from services.activity_store import list_events, log_event, summarize_dishes
 from services.time_service import now_local_naive
 from services.order_note_store import get_order_note, clear_order_note
-from services.auth_service import active_sessions, staff_token
+from services.auth_service import current_manager_id, issue_manager_token, revoke_current_token, staff_token
 import json
 import socket
 import ipaddress
@@ -138,9 +137,8 @@ def manager_public_origin():
 
     Env override: DINEFLOW_PUBLIC_ORIGIN / PUBLIC_ORIGIN / APP_PUBLIC_ORIGIN
     """
-    token = request.headers.get("Authorization")
-    if not token or token not in active_sessions:
-        return jsonify({"error": "Unauthorized"}), 401
+    if current_manager_id() is None:
+        return jsonify({'error': 'Unauthorized'}), 401
 
     # If the manager dashboard itself was opened via a LAN IP, we still compute
     # candidates because a laptop can have multiple networks (Wi-Fi + hotspot).
@@ -183,16 +181,14 @@ def manager_public_origin():
 
 @manager_bp.route("/staff-access", methods=["GET"])
 def manager_staff_access():
-    token = request.headers.get("Authorization")
-    if not token or token not in active_sessions:
-        return jsonify({"error": "Unauthorized"}), 401
+    if current_manager_id() is None:
+        return jsonify({'error': 'Unauthorized'}), 401
     return jsonify({"chef_token": staff_token("chef"), "waiter_token": staff_token("waiter")})
 
 
 @manager_bp.route('/uploads/image', methods=['POST'])
 def upload_image():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     if 'file' not in request.files:
@@ -234,8 +230,7 @@ def upload_image():
 
 @manager_bp.route('/tables', methods=['GET'])
 def list_tables():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     tables = RestaurantTable.query.filter_by(is_active=True).order_by(RestaurantTable.table_number.asc()).all()
@@ -258,8 +253,7 @@ def ensure_tables():
     Ensure tables 1..count exist (create any missing ones) and return the list.
     Body: { "count": 12 }
     """
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     data = request.get_json() or {}
@@ -307,8 +301,7 @@ def clear_tables():
     """
     Deactivate all tables (removes "current generated QRs" without breaking FK history).
     """
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     try:
@@ -329,12 +322,7 @@ def login():
     
     manager = Manager.query.filter_by(email=email).first()
     if manager and password and check_password_hash(manager.password_hash, password):
-        token = jwt.encode({
-            'manager_id': manager.id,
-            'exp': datetime.utcnow() + timedelta(hours=24)
-        }, current_app.config['SECRET_KEY'], algorithm='HS256')
-        
-        active_sessions[token] = manager.id
+        token = issue_manager_token(manager.id)
         return jsonify({
             'success': True,
             'token': token,
@@ -343,14 +331,18 @@ def login():
     return jsonify({'success': False, 'message': 'Invalid credentials'}), 401
 
 
+@manager_bp.route('/logout', methods=['POST'])
+def logout():
+    revoke_current_token()
+    return jsonify({'success': True})
+
+
 @manager_bp.route('/settings', methods=['GET', 'PUT'])
 def manager_settings():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
-    manager_id = active_sessions.get(token)
-    manager = Manager.query.get(manager_id) if manager_id else Manager.query.first()
+    manager = db.session.get(Manager, current_manager_id())
     if not manager:
         return jsonify({'error': 'Manager not found'}), 404
 
@@ -410,8 +402,7 @@ def manager_settings():
 
 @manager_bp.route('/dashboard/orders', methods=['GET'])
 def dashboard_orders():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     # Pending batches (status='sent')
@@ -494,8 +485,7 @@ def list_live_orders():
     Manager: show all non-pending batches that are still in progress for open orders.
     This is for tracking (accepted/ready/delivered) after manager approval.
     """
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     q = (request.args.get('q') or '').strip().lower()
@@ -564,8 +554,7 @@ def list_live_orders():
 
 @manager_bp.route('/orders/<int:batch_id>/<action>', methods=['PATCH'])
 def manage_order(batch_id, action):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     if action == 'approve':
@@ -590,8 +579,7 @@ def manager_activity():
     """
     Temporary in-memory activity feed (clears on server restart).
     """
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     try:
@@ -613,8 +601,7 @@ def manager_close_table(table_number: int):
     Manager-side close (collect payment and close bill) for the table's latest open order.
     Safety: don't allow closing until every item is delivered.
     """
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     data = request.get_json(silent=True) or {}
@@ -683,8 +670,7 @@ def manager_close_table(table_number: int):
 
 @manager_bp.route('/menu', methods=['GET'])
 def get_menu():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     dishes = get_available_dishes()
@@ -692,8 +678,7 @@ def get_menu():
 
 @manager_bp.route('/inventory', methods=['GET'])
 def get_inventory():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     ingredients = Ingredient.query.filter_by(is_active=True).all()
@@ -719,8 +704,7 @@ def get_inventory():
 
 @manager_bp.route('/ingredients', methods=['POST'])
 def add_ingredient():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     data = request.get_json()
@@ -765,8 +749,7 @@ def add_ingredient():
 
 @manager_bp.route('/ingredients/<int:ingredient_id>', methods=['PUT'])
 def edit_ingredient(ingredient_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     ingredient = Ingredient.query.get(ingredient_id)
@@ -813,8 +796,7 @@ def edit_ingredient(ingredient_id):
 
 @manager_bp.route('/ingredients/<int:ingredient_id>', methods=['DELETE'])
 def delete_ingredient(ingredient_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     ingredient = Ingredient.query.get(ingredient_id)
@@ -840,8 +822,7 @@ def delete_ingredient(ingredient_id):
 
 @manager_bp.route('/dishes', methods=['GET', 'POST'])
 def dishes():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     if request.method == 'GET':
@@ -912,8 +893,7 @@ def dishes():
 
 @manager_bp.route('/dishes/<int:dish_id>', methods=['PUT'])
 def edit_dish(dish_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish = Dish.query.get(dish_id)
@@ -966,8 +946,7 @@ def edit_dish(dish_id):
 
 @manager_bp.route('/dishes/<int:dish_id>', methods=['DELETE'])
 def delete_dish(dish_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish = Dish.query.get(dish_id)
@@ -997,8 +976,7 @@ def delete_dish(dish_id):
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients', methods=['POST'])
 def add_dish_ingredient(dish_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish = Dish.query.get(dish_id)
@@ -1052,8 +1030,7 @@ def add_dish_ingredient(dish_id):
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients/<int:ing_id>', methods=['PUT'])
 def edit_dish_ingredient(dish_id, ing_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish_ingredient = DishIngredient.query.filter_by(
@@ -1091,8 +1068,7 @@ def edit_dish_ingredient(dish_id, ing_id):
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients/<int:ing_id>', methods=['DELETE'])
 def remove_dish_ingredient(dish_id, ing_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish_ingredient = DishIngredient.query.filter_by(
@@ -1119,8 +1095,7 @@ def remove_dish_ingredient(dish_id, ing_id):
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients', methods=['GET'])
 def get_dish_ingredients(dish_id):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
     dish = Dish.query.get(dish_id)
@@ -1197,8 +1172,7 @@ def _order_bill_json(order: Order):
 
 @manager_bp.route('/orders/closed', methods=['GET'])
 def list_closed_orders():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     q = (request.args.get('q') or '').strip().lower()
@@ -1233,8 +1207,7 @@ def list_closed_orders():
 
 @manager_bp.route('/orders/<int:order_id>/bill', methods=['GET'])
 def get_order_bill(order_id: int):
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     order = Order.query.get(order_id)
@@ -1249,8 +1222,7 @@ def get_order_bill(order_id: int):
 # ===============================
 @manager_bp.route('/analytics', methods=['GET'])
 def manager_analytics():
-    token = request.headers.get('Authorization')
-    if not token or token not in active_sessions:
+    if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
     # Range: YYYY-MM-DD

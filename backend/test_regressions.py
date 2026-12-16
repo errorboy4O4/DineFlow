@@ -168,3 +168,42 @@ class TestInventoryApproval:
         after_first = _qty(app, ids["ingredient_id"])
         assert client.patch(f"/api/manager/orders/{ids['batch_id']}/approve", headers=auth(tok)).status_code == 400
         assert _qty(app, ids["ingredient_id"]) == after_first < before
+
+
+class TestManagerJwt:
+
+    def _forge(self, app, manager_id, key, exp_delta):
+        import jwt
+        from datetime import datetime, timezone
+        from services.auth_service import active_sessions
+        now = datetime.now(timezone.utc)
+        token = jwt.encode({"manager_id": manager_id, "iat": now, "exp": now + exp_delta}, key, algorithm="HS256")
+        active_sessions[token] = manager_id
+        return token
+
+    def test_valid_token_works(self, app, client):
+        seed_manager(app)
+        assert client.get("/api/manager/settings", headers=auth(login(client))).status_code == 200
+
+    def test_bearer_prefix_accepted(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        assert client.get("/api/manager/settings", headers={"Authorization": f"Bearer {tok}"}).status_code == 200
+
+    def test_expired_token_rejected_even_if_registered(self, app, client):
+        from datetime import timedelta
+        mid = seed_manager(app)
+        tok = self._forge(app, mid, app.config["SECRET_KEY"], timedelta(seconds=-5))
+        assert client.get("/api/manager/settings", headers=auth(tok)).status_code == 401
+
+    def test_wrong_signature_rejected_even_if_registered(self, app, client):
+        from datetime import timedelta
+        mid = seed_manager(app)
+        tok = self._forge(app, mid, "not-the-server-key", timedelta(hours=1))
+        assert client.get("/api/manager/settings", headers=auth(tok)).status_code == 401
+
+    def test_logout_revokes_token(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        assert client.post("/api/manager/logout", headers=auth(tok)).status_code == 200
+        assert client.get("/api/manager/settings", headers=auth(tok)).status_code == 401

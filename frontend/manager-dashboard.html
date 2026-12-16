@@ -1330,6 +1330,7 @@
 
       const handleLogout = () => {
         isAuthenticated.value = false;
+        api.logout();
         api.setToken(null);
         managerName.value = 'Manager';
         try { localStorage.removeItem('managerInfo'); } catch {}
