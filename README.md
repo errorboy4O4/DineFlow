@@ -13,8 +13,6 @@
 ![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?style=flat-square&logo=sqlite)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC?style=flat-square&logo=tailwind-css)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python)
-![Tests](https://img.shields.io/badge/Tests-163%20passing-brightgreen?style=flat-square)
-![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)
 
 <br/>
 
@@ -80,7 +78,7 @@ Customer scans QR → places order → Manager approves → Chef prepares → Wa
 | **Flask-SQLAlchemy** | 3.1 | ORM and database management |
 | **SQLite** | Embedded | Local relational database |
 | **Flask-CORS** | 4.0 | Cross-origin request handling |
-| **PyJWT** | Latest | Manager session authentication |
+| **PyJWT** | 2.x | Manager session authentication |
 | **Werkzeug** | 3.0 | Password hashing |
 | **python-dotenv** | 1.0 | Environment variable management |
 | **requests** | 2.31 | HTTP client for AI provider calls |
@@ -114,21 +112,21 @@ Switch providers via the `AI_PROVIDER` environment variable.
 ### Prerequisites
 
 - Python 3.11+
-- Node.js (optional — for `npx serve`)
-- VS Code with Live Server extension (recommended for frontend)
+
+The frontend is served by the Flask app itself, so no separate frontend server is needed.
 
 ### 1 — Clone the Repository
 
 ```bash
-git clone https://github.com/23f1000687/Code-Rangers.git
-cd Code-Rangers
+git clone https://github.com/errorboy4O4/DineFLow.git
+cd DineFLow
 ```
 
 ### 2 — Backend Setup
 
-```bash
-cd backend
+From the project root (`requirements.txt` lives there, not in `backend/`):
 
+```bash
 # Create and activate a virtual environment
 python -m venv venv
 source venv/bin/activate       # macOS / Linux
@@ -143,27 +141,31 @@ pip install -r requirements.txt
 
 ### 3 — Configure Environment Variables (`.env`)
 
-Create or edit `.env` in the project root:
+`.env` is not tracked in git. Copy the template and fill it in:
 
-```env
-# Choose AI provider: anthropic | gemini
-AI_PROVIDER=gemini
-
-# Gemini (optional if using anthropic)
-GOOGLE_GEMINI_API_KEY=your-google-gemini-api-key
-GEMINI_MODEL=gemini-2.5-flash
-
-# Anthropic (optional if using gemini)
-ANTHROPIC_API_KEY=your-anthropic-api-key
-CLAUDE_MODEL=claude-sonnet-4-6
-
-# Optional
-APP_TIMEZONE=Asia/Kolkata
-SECRET_KEY=dev-secret-key-change-in-production
-
-# Optional: override QR base origin (useful with VPN / multiple adapters)
-PUBLIC_ORIGIN=http://192.168.137.1:5000
+```bash
+cp .env.example .env        # Windows: copy .env.example .env
 ```
+
+At minimum set `SECRET_KEY` (the server refuses to start without it). Generate one with:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Key settings (all documented in `.env.example`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SECRET_KEY` | *(required)* | Signs manager JWTs and staff access tokens |
+| `DINEFLOW_DEMO_MODE` | off | `1` = demo data, demo manager login, open chef/waiter pages, manual table picker (see below) |
+| `INITIAL_MANAGER_EMAIL` / `INITIAL_MANAGER_PASSWORD` | — | Creates the first manager when demo mode is off and no manager exists |
+| `HOST` / `PORT` | `127.0.0.1` / `5000` | Bind address. Use `HOST=0.0.0.0` for phones on the same Wi-Fi |
+| `FLASK_DEBUG` | off | Debug mode; refused when `HOST` is not loopback |
+| `CORS_ORIGINS` | `http://localhost:5000,http://127.0.0.1:5000` | Comma-separated origins allowed to call `/api/*` cross-origin |
+| `AI_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `gemini` | `gemini` or `anthropic`, with `GOOGLE_GEMINI_API_KEY` / `ANTHROPIC_API_KEY` |
+| `DINEFLOW_PUBLIC_ORIGIN` | auto-detected | Origin used in QR codes (e.g. `http://192.168.137.1:5000`) |
+| `APP_TIMEZONE` | `Asia/Kolkata` | Local time for "today" and reports |
 
 ### 4 — Start the Backend Server
 
@@ -173,12 +175,9 @@ From the project root:
 python backend/app.py
 ```
 
-On first run it will:
-- Create and verify all database tables (`db.create_all()`)
-- Run lightweight SQLite migrations for any new columns
-- Seed demo data (ingredients, dishes, recent orders, stock levels)
+On every start it creates/verifies the database tables, runs lightweight SQLite migrations, and seeds the default ingredients, dishes and tables if they are missing. In demo mode it also seeds the demo manager and, **only on the first start against an empty database**, demo closed orders and demo low-stock levels. Restarting does not reset stock you have edited.
 
-> API runs at **http://localhost:5000**
+> The app is served at **http://localhost:5000**
 
 ### 5 — Open the App in Your Browser
 
@@ -190,9 +189,15 @@ On first run it will:
 | Chef | `http://127.0.0.1:5000/chef-dashboard-mobile.html` |
 | Waiter | `http://127.0.0.1:5000/waiter.html` |
 
-### 6 — Demo Credentials
+### 6 — Demo Mode and Credentials
 
-- **Manager login:** `dine@gmail.com` / `12345`
+With `DINEFLOW_DEMO_MODE=1` (the value in `.env.example`):
+
+- **Manager login:** `dine@gmail.com` / `12345` (demo only — never enable demo mode on a reachable network you don't control)
+- Customers can pick a table from the on-screen table list instead of scanning a QR code.
+- Chef and waiter pages open without a staff link.
+
+With demo mode off, none of the above apply: the first manager comes from `INITIAL_MANAGER_EMAIL` / `INITIAL_MANAGER_PASSWORD`, customers must scan a table QR, and chef/waiter pages must be opened from the QR or link in **Manager → Staff Control**.
 
 ---
 
@@ -200,7 +205,7 @@ On first run it will:
 
 This project is designed to work with one laptop acting as the server and multiple phones or tablets as clients.
 
-1. Start the backend on the laptop: `python backend/app.py` (it binds to `0.0.0.0:5000`).
+1. Set `HOST=0.0.0.0` in `.env`, then start the backend on the laptop: `python backend/app.py`.
 2. Connect all devices to the same Wi-Fi or hotspot network.
 3. Open the manager dashboard using the laptop's IP address (not `127.0.0.1`), for example: `http://192.168.137.1:5000/manager-dashboard.html`.
 4. In Manager → Staff Control, generate QR codes for roles and tables.
@@ -210,7 +215,7 @@ This project is designed to work with one laptop acting as the server and multip
 - The backend detects the best local IPv4 (Windows `ipconfig`, Linux `ip -4 addr`, etc.) and returns an `origin` like `http://192.168.137.1:5000`.
 - That origin is then reused everywhere for all QR URLs.
 
-If auto-detection picks the wrong IP (e.g. due to VPN or multiple adapters), set `PUBLIC_ORIGIN` in `.env` and restart the backend.
+If auto-detection picks the wrong IP (e.g. due to VPN or multiple adapters), set `DINEFLOW_PUBLIC_ORIGIN` in `.env` and restart the backend.
 
 Also ensure Windows Firewall allows inbound traffic on port `5000` for the active network profile.
 
@@ -219,7 +224,7 @@ Also ensure Windows Firewall allows inbound traffic on port `5000` for the activ
 ## 📁 Project Structure
 
 ```
-Code-Rangers/
+DineFLow/
 ├── Figma Design/                         ← UI/UX design files and mockups
 │
 ├── Milestone_Reports/                    ← Academic milestone submissions
@@ -243,7 +248,8 @@ Code-Rangers/
 │   ├── models.py                        ← SQLAlchemy models (9 tables)
 │   ├── seed_data.py                     ← Initial database seeder
 │   ├── conftest.py                      ← Pytest fixtures & seed helpers
-│   ├── test_all_apis.py                 ← 163 pytest cases across 29 classes
+│   ├── test_all_apis.py                 ← API tests (163 cases, 29 classes)
+│   ├── test_regressions.py              ← Regression tests for auth, state, inventory, billing fixes
 │   ├── instance/
 │   │   └── restaurant.db               ← SQLite database (auto-created)
 │   ├── routes/
@@ -254,6 +260,9 @@ Code-Rangers/
 │   └── services/
 │       ├── ai_service.py               ← Gemini / Claude integration
 │       ├── activity_store.py           ← Activity event logger
+│       ├── auth_service.py             ← Manager JWT sessions & staff tokens
+│       ├── billing.py                  ← Bill totals, GST and margin settings
+│       ├── http_utils.py               ← JSON parsing, number validation, generic errors
 │       ├── close_request_store.py      ← Table close request tracker
 │       ├── inventory_service.py        ← Stock deduction logic
 │       ├── order_note_store.py         ← Per-order notes store
@@ -292,7 +301,7 @@ Code-Rangers/
 │   └── assets/
 │       └── images/                     ← Dish images (uploaded via manager)
 │
-├── .env                                ← Environment variables (AI keys)
+├── .env.example                        ← Environment template (copy to .env; .env is git-ignored)
 ├── .gitignore                          ← Git ignore rules
 ├── requirements.txt                    ← Python dependencies
 └── README.md
@@ -331,8 +340,10 @@ Customer places order
                                                       ↓
                                               Waiter delivers ──→ [delivered]
                                                                        ↓
-                                                              Manager closes ──→ [closed]
+                                                    Waiter / Manager closes ──→ [closed]
 ```
+
+The server enforces this order: the chef can only finish items in an approved batch, the waiter can only deliver items the chef has finished, and approval deducts stock for the whole batch or not at all. Bills include only approved (accepted / ready / delivered) batches and are computed from the line items.
 
 ### Role Navigation
 
@@ -350,7 +361,7 @@ Each dashboard is fully independent and can be opened directly without going thr
 
 ## 📡 API Overview
 
-The REST API is structured across **4 blueprints** under the `/api/` prefix, covering **37+ endpoints**. Authentication uses JWT tokens for manager routes.
+The REST API is structured across **4 blueprints** under the `/api/` prefix (47 route handlers at the time of writing). Manager routes use JWT bearer tokens; see [Authentication Notes](#-authentication-notes).
 
 | Blueprint | Prefix | Key Endpoints |
 |---|---|---|
@@ -359,50 +370,33 @@ The REST API is structured across **4 blueprints** under the `/api/` prefix, cov
 | **Waiter** | `/api/waiter/` | tables, deliver, bill, close |
 | **Customer** | `/api/customer/` | menu, cart, order, track, history, AI-dish |
 
-Full API documentation is available as a **Swagger-compatible OpenAPI 3.0 YAML**, importable directly into Swagger UI or Redoc.
-
 ---
 
 ## 🧪 Testing
 
-The test suite covers all 4 blueprints with **163 individual test cases** across **29 test classes**, using pytest with Flask's built-in test client and an in-memory SQLite database — no live server required.
+Tests use pytest with Flask's test client and an in-memory SQLite database — no live server required. `pytest` is in `requirements.txt`.
 
 ```bash
 cd backend
-pytest test_all_apis.py -v
+python -m pytest -q
 ```
+
+Last verified run: **204 passed** (163 in `test_all_apis.py`, 41 in `test_regressions.py`). Re-run the command above rather than relying on this number.
 
 ### Run Tests for a Specific Blueprint
 
 ```bash
-# Manager tests only
-pytest test_all_apis.py -v -k "Manager"
-
-# Chef tests only
-pytest test_all_apis.py -v -k "Chef"
-
-# Waiter tests only
-pytest test_all_apis.py -v -k "Waiter"
-
-# Customer tests only
-pytest test_all_apis.py -v -k "Customer"
+python -m pytest test_all_apis.py -v -k "Manager"    # 76 tests
+python -m pytest test_all_apis.py -v -k "Chef"       # 19 tests
+python -m pytest test_all_apis.py -v -k "Waiter"     # 33 tests
+python -m pytest test_all_apis.py -v -k "Customer"   # 35 tests
+python -m pytest test_regressions.py -v              # auth, state, inventory, billing regressions
 ```
 
-### Test Coverage
-
-| Blueprint | Test Classes | Test Cases |
-|---|---|---|
-| Manager | — | 76 |
-| Chef | — | 19 |
-| Waiter | — | 33 |
-| Customer | — | 35 |
-| **Total** | **29** | **163** |
-
 ### Notes
-- No live server required — tests use Flask's built-in test client with an in-memory SQLite database.
-- Each test runs in complete isolation — the database is reset before every test automatically via an `autouse` fixture.
-- Shared seed helpers (`seed_manager()`, `seed_table()`, `seed_dish()`, `seed_full_order()`) keep individual tests concise and focused.
-- Expected result: **163 passed** with no errors or warnings.
+- The database is reset before every test by an `autouse` fixture.
+- `test_all_apis.py` runs with demo mode on (open staff pages, table picker). `test_regressions.py` also covers the behaviour with demo mode off.
+- Shared seed helpers (`seed_manager()`, `seed_table()`, `seed_dish()`, `seed_full_order()`) keep tests short.
 
 ---
 
@@ -436,9 +430,10 @@ The AI service generates custom recipes based on customer dietary preferences th
 
 ## 🔐 Authentication Notes
 
-- Manager endpoints require a valid JWT token; `401` errors on `/api/manager/...` mean the token is missing or expired.
-- Customer, Chef, and Waiter routes are not password-protected in this demo build (designed for LAN usage).
-- Customer actions (placing orders, AI dish generation) still require a valid table token obtained by scanning the table QR code.
+- **Manager:** logging in returns a JWT (HS256, signed with `SECRET_KEY`, expires after 12 hours). Every manager request checks the signature and expiry. Sessions are also kept in server memory so **Logout** revokes the token — which means **restarting the server logs every manager out**.
+- **Chef / Waiter:** outside demo mode, these APIs need a staff token. **Manager → Staff Control** puts it in the role's QR code / link (`?staff=…`); the page stores it and sends it as `X-Staff-Token`. A signed-in manager can also call them. Limitations: the token is one shared secret per role derived from `SECRET_KEY`, so it cannot be revoked per device and identifies a role, not a person; rotate `SECRET_KEY` to invalidate all staff links (this also logs managers out).
+- **Customer:** placing orders and AI dish generation require the table token from the table's QR code. Table tokens are never listed by the public API; the manual table picker only works in demo mode.
+- Error responses for server failures are generic; details go to the server log.
 
 ---
 
@@ -448,7 +443,7 @@ The AI service generates custom recipes based on customer dietary preferences th
 |---|---|---|
 | **M1** | User Research & Stories | 4 roles identified, 11 SMART user stories |
 | **M2** | Design & Frontend | Full UI across all 4 roles, ER diagram, Scrum meetings |
-| **M3 / Sprint 1** | Backend & Testing | 37+ endpoints, 163 tests, Swagger YAML, user feedback |
+| **M3 / Sprint 1** | Backend & Testing | REST API, 163 API tests, user feedback |
 | **M4 / Sprint 2** | Feedback Implementation | Billing settings, 12 new DB columns, updated docs |
 | **M5** | Final Submission | Demo video, presentation, comprehensive report |
 
