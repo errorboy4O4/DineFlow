@@ -104,3 +104,67 @@ class TestStaffAuth:
 
     def test_staff_access_requires_manager(self, client):
         assert client.get("/api/manager/staff-access").status_code == 401
+
+
+def _sent_batch(app, lines):
+    """lines: [(dish_id, qty)] -> batch_id of a new 'sent' batch on table 1."""
+    from models import OrderBatch, RestaurantTable
+    with app.app_context():
+        t = RestaurantTable.query.filter_by(table_number=1).first()
+        o = Order(table_id=t.id, status="open", total_amount=0)
+        db.session.add(o); db.session.flush()
+        b = OrderBatch(order_id=o.id, status="sent")
+        db.session.add(b); db.session.flush()
+        for did, qty in lines:
+            db.session.add(OrderItem(order_batch_id=b.id, dish_id=did, quantity=qty,
+                                     unit_price=10, kitchen_status="queued"))
+        db.session.commit()
+        return b.id
+
+
+def _qty(app, iid):
+    from models import Ingredient
+    with app.app_context():
+        return db.session.get(Ingredient, iid).current_quantity
+
+
+class TestInventoryApproval:
+
+    def test_failed_approval_leaves_no_pending_deduction(self, app):
+        from conftest import seed_ingredient, seed_dish
+        from services.order_service import approve_order_batch
+        seed_table(app, 1)
+        plenty = seed_ingredient(app, "Rice", "kg", 10, 1)
+        scarce = seed_ingredient(app, "Saffron", "g", 1, 1)
+        did = seed_dish(app, "Biryani", ingredient_ids=[plenty], qty_required=1)
+        did2 = seed_dish(app, "Kesar Kheer", ingredient_ids=[scarce], qty_required=5)
+        bid = _sent_batch(app, [(did, 1), (did2, 1)])
+        with app.app_context():
+            ok, msg = approve_order_batch(bid)
+            assert ok is False and "stock" in msg.lower()
+            db.session.commit()  # any later commit in the same session must not persist a partial deduction
+        assert _qty(app, plenty) == 10
+        assert _qty(app, scarce) == 1
+
+    def test_shared_ingredient_is_checked_in_aggregate(self, app, client):
+        from conftest import seed_ingredient, seed_dish
+        seed_manager(app)
+        tok = login(client)
+        seed_table(app, 1)
+        oil = seed_ingredient(app, "Oil", "l", 1.5, 1)
+        a = seed_dish(app, "Fries", ingredient_ids=[oil], qty_required=1)
+        b = seed_dish(app, "Pakora", ingredient_ids=[oil], qty_required=1)
+        bid = _sent_batch(app, [(a, 1), (b, 1)])
+        r = client.patch(f"/api/manager/orders/{bid}/approve", headers=auth(tok))
+        assert r.status_code == 400
+        assert _qty(app, oil) == 1.5
+
+    def test_reapprove_does_not_deduct_twice(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        ids = seed_full_order(app, batch_status="sent")
+        before = _qty(app, ids["ingredient_id"])
+        assert client.patch(f"/api/manager/orders/{ids['batch_id']}/approve", headers=auth(tok)).status_code == 200
+        after_first = _qty(app, ids["ingredient_id"])
+        assert client.patch(f"/api/manager/orders/{ids['batch_id']}/approve", headers=auth(tok)).status_code == 400
+        assert _qty(app, ids["ingredient_id"]) == after_first < before

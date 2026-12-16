@@ -1,32 +1,40 @@
-from models import db, OrderBatch, OrderItem, DishIngredient, CustomDishIngredient, Ingredient
+from flask import current_app
+
+from models import db, OrderBatch
 from services.activity_store import log_event, summarize_dishes
 
+def _batch_requirements(batch):
+    """Total quantity needed per ingredient across every item in the batch."""
+    needed = {}
+    for item in (batch.items or []):
+        qty = float(item.quantity or 1)
+        if item.is_custom:
+            rows = [(cdi.ingredient, cdi.quantity_required) for cdi in (item.custom_dish_ingredients or [])]
+        else:
+            rows = [(di.ingredient, di.quantity_required) for di in (item.dish.ingredients if item.dish else [])]
+        for ingredient, per_unit in rows:
+            if ingredient is None:
+                continue
+            prev = needed.get(ingredient.id, (ingredient, 0.0))[1]
+            needed[ingredient.id] = (ingredient, prev + float(per_unit or 0) * qty)
+    return needed
+
+
 def approve_order_batch(batch_id):
-    """Approve batch: deduct inventory, change status to accepted"""
-    batch = OrderBatch.query.get(batch_id)
+    """Approve batch: check all stock first, then deduct atomically and mark accepted."""
+    batch = db.session.get(OrderBatch, batch_id)
     if not batch or batch.status != 'sent':
         return False, "Invalid batch"
-    
+
     try:
-        for item in batch.items:
-            if item.is_custom:
-                # Custom dish ingredients
-                for cdi in (item.custom_dish_ingredients or []):
-                    ingredient = cdi.ingredient
-                    req_qty = float(cdi.quantity_required or 0) * float(item.quantity or 1)
-                    if ingredient.current_quantity < req_qty:
-                        return False, f"Low stock: {ingredient.name}"
-                    ingredient.current_quantity -= req_qty
-            else:
-                # Standard dish
-                dish = item.dish
-                for di in dish.ingredients:
-                    ingredient = di.ingredient
-                    req_qty = di.quantity_required * item.quantity
-                    if ingredient.current_quantity < req_qty:
-                        return False, f"Low stock: {ingredient.name}"
-                    ingredient.current_quantity -= req_qty
-        
+        needed = _batch_requirements(batch)
+        for ingredient, req_qty in needed.values():
+            if float(ingredient.current_quantity or 0) < req_qty:
+                return False, f"Low stock: {ingredient.name}"
+
+        for ingredient, req_qty in needed.values():
+            ingredient.current_quantity = float(ingredient.current_quantity or 0) - req_qty
+
         batch.status = 'accepted'
         db.session.commit()
         try:
@@ -52,9 +60,10 @@ def approve_order_batch(batch_id):
         except Exception:
             pass
         return True, "Approved and inventory updated"
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return False, str(e)
+        current_app.logger.exception("approve_order_batch failed")
+        return False, "Could not approve order"
 
 def reject_order_batch(batch_id):
     """Reject: delete batch"""
