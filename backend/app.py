@@ -186,37 +186,30 @@ with app.app_context():
         db.session.rollback()
         print(f"Seed warning: {e}")
 
-    # Seed demo closed orders for Feb 2026 (only if none exist)
-    try:
-        if seed_closed_orders_feb_2026():
-            print("Seeded: demo closed orders (Feb 2026)")
-    except Exception as e:
-        db.session.rollback()
-        print(f"Seed warning: {e}")
+    # Demo data (fake closed orders + low-stock levels) only in demo mode. Stock levels are
+    # applied once, right after the demo orders are first seeded, so restocks survive restarts.
+    if Config.DEMO_MODE:
+        demo_orders_seeded = False
+        for label, seed in (
+            ("Feb 2026", seed_closed_orders_feb_2026),
+            ("Mar 2026", seed_closed_orders_mar_2026),
+            ("Apr 2026", seed_closed_orders_apr_2026),
+        ):
+            try:
+                if seed():
+                    demo_orders_seeded = True
+                    print(f"Seeded: demo closed orders ({label})")
+            except Exception as e:
+                db.session.rollback()
+                print(f"Seed warning: {e}")
 
-    # Seed demo closed orders for Mar 2026 (only if none exist)
-    try:
-        if seed_closed_orders_mar_2026():
-            print("Seeded: demo closed orders (Mar 2026)")
-    except Exception as e:
-        db.session.rollback()
-        print(f"Seed warning: {e}")
-
-    # Seed demo closed orders for Apr 2026 (Apr 1-5) (only if none exist)
-    try:
-        if seed_closed_orders_apr_2026():
-            print("Seeded: demo closed orders (Apr 2026)")
-    except Exception as e:
-        db.session.rollback()
-        print(f"Seed warning: {e}")
-
-    # Make inventory look realistic (some low/zero stock) after demo orders.
-    try:
-        if apply_demo_stock_levels():
-            print("Adjusted: demo inventory levels (low/zero stock)")
-    except Exception as e:
-        db.session.rollback()
-        print(f"Seed warning: {e}")
+        if demo_orders_seeded:
+            try:
+                if apply_demo_stock_levels():
+                    print("Adjusted: demo inventory levels (low/zero stock)")
+            except Exception as e:
+                db.session.rollback()
+                print(f"Seed warning: {e}")
 
 
 if __name__ == "__main__":
