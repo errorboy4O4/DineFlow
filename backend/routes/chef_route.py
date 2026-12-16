@@ -1,12 +1,18 @@
 import json
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify
 
 from models import db, OrderBatch, OrderItem, Order, DishIngredient
 from services.activity_store import log_event, summarize_dishes
 from services.order_note_store import get_order_note
+from services.auth_service import require_staff
 
 chef_bp = Blueprint("chef", __name__)
+
+
+@chef_bp.before_request
+def _require_chef():
+    return require_staff("chef")
 
 
 def _status_rank(s: str) -> int:
@@ -52,8 +58,6 @@ def chef_queue():
     """
     Returns flattened queue rows (one per OrderItem) for accepted batches.
     """
-    # In a real app we'd authenticate staff. For now, public inside local network.
-
     # Only show batches that were approved by manager (accepted) and not delivered.
     batches = (
         OrderBatch.query.filter(OrderBatch.status.in_(["accepted", "ready"]))
@@ -91,7 +95,11 @@ def chef_item_done(item_id: int):
     if not batch:
         return jsonify({"error": "Batch not found"}), 404
 
-    # Mark item done for kitchen.
+    if batch.status not in ("accepted", "ready"):
+        return jsonify({"error": "This order is not approved for the kitchen"}), 409
+    if (item.kitchen_status or "queued") == "delivered":
+        return jsonify({"error": "Item has already been delivered"}), 409
+
     item.kitchen_status = "done"
 
     # If all items in this batch are done (or already delivered), mark batch as ready.
@@ -131,9 +139,10 @@ def chef_item_done(item_id: int):
         except Exception:
             pass
         return jsonify({"success": True, "batch_status": batch.status})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        current_app.logger.exception("chef_item_done failed")
+        return jsonify({"error": "Could not update item"}), 500
 
 
 @chef_bp.route("/items/<int:item_id>/recipe", methods=["GET"])

@@ -7,8 +7,14 @@ from services.close_request_store import has_close_request, clear_close_request
 from services.activity_store import log_event, summarize_dishes
 from services.time_service import now_local_naive
 from services.order_note_store import clear_order_note
+from services.auth_service import require_staff
 
 waiter_bp = Blueprint("waiter", __name__)
+
+
+@waiter_bp.before_request
+def _require_waiter():
+    return require_staff("waiter")
 
 
 def _table_state(table: RestaurantTable):
@@ -285,7 +291,12 @@ def waiter_deliver_item(item_id: int):
     if not batch:
         return jsonify({"error": "Batch not found"}), 404
 
-    # Mark as delivered (service).
+    status = it.kitchen_status or "queued"
+    if status == "delivered":
+        return jsonify({"success": True, "batch_status": batch.status})
+    if status != "done" or batch.status not in ("accepted", "ready"):
+        return jsonify({"error": "Item is not ready for delivery yet"}), 409
+
     it.kitchen_status = "delivered"
     if not it.delivered_at:
         it.delivered_at = now_local_naive()

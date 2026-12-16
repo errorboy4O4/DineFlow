@@ -315,17 +315,30 @@ export default {
       }
     };
 
-    const openRoleDashboard = (role) => {
+    const staffTokens = ref({ chef: '', waiter: '' });
+    const loadStaffTokens = async () => {
+      try {
+        const res = await api.getStaffAccess();
+        staffTokens.value = { chef: res?.chef_token || '', waiter: res?.waiter_token || '' };
+      } catch {}
+    };
+
+    const roleUrl = async (role) => {
+      if (!staffTokens.value[role]) await loadStaffTokens();
       const page = role === 'chef' ? '/chef-dashboard-mobile.html' : '/waiter.html';
-      openUrl(`${origin.value}${page}`);
+      const tok = staffTokens.value[role];
+      return `${origin.value}${page}${tok ? `?staff=${encodeURIComponent(tok)}` : ''}`;
+    };
+
+    const openRoleDashboard = async (role) => {
+      openUrl(await roleUrl(role));
     };
 
     const openRoleQr = async (role) => {
       roleQrType.value = role;
       roleQrOpen.value = true;
       roleQrDataUrl.value = '';
-      const page = role === 'chef' ? '/chef-dashboard-mobile.html' : '/waiter.html';
-      const url = `${origin.value}${page}`;
+      const url = await roleUrl(role);
       roleQrUrl.value = url;
 
       try {
@@ -351,6 +364,7 @@ export default {
 
     onMounted(() => {
       resolveOriginForQr();
+      loadStaffTokens();
     });
 
     const closeTablesModal = () => {

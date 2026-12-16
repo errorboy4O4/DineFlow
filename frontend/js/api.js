@@ -3,6 +3,19 @@ const API_BASE = '/api';
 // Store token
 let authToken = localStorage.getItem('managerToken') || null;
 
+// Staff token arrives once via ?staff=... (Staff Control QR), then lives in localStorage per page.
+const STAFF_KEY = `staffToken:${window.location.pathname}`;
+try {
+    const params = new URLSearchParams(window.location.search);
+    const staff = params.get('staff');
+    if (staff) {
+        localStorage.setItem(STAFF_KEY, staff);
+        params.delete('staff');
+        const qs = params.toString();
+        history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '') + window.location.hash);
+    }
+} catch {}
+
 const api = {
     setToken(token) {
         authToken = token;
@@ -86,6 +99,24 @@ const api = {
         return data;
     },
     
+    // Chef/waiter endpoints: staff token from the Staff Control QR, or a manager session.
+    staffRequest(endpoint, options = {}) {
+        let staffToken = '';
+        try { staffToken = localStorage.getItem(STAFF_KEY) || ''; } catch {}
+        return this.customerRequest(endpoint, {
+            ...options,
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Staff-Token': staffToken,
+                'Authorization': authToken || ''
+            }
+        });
+    },
+
+    getStaffAccess() {
+        return this.request('/manager/staff-access');
+    },
+
     // Manager endpoints
     login(email, password) {
         return this.request('/manager/login', {
@@ -176,38 +207,38 @@ const api = {
         });
     },
 
-    // Chef endpoints (no auth for now)
+    // Chef endpoints
     getChefQueue() {
-        return this.customerRequest('/chef/queue');
+        return this.staffRequest('/chef/queue');
     },
 
     markChefItemDone(itemId) {
-        return this.customerRequest(`/chef/items/${itemId}/done`, { method: 'POST' });
+        return this.staffRequest(`/chef/items/${itemId}/done`, { method: 'POST' });
     },
 
     getChefItemRecipe(itemId) {
-        return this.customerRequest(`/chef/items/${itemId}/recipe`);
+        return this.staffRequest(`/chef/items/${itemId}/recipe`);
     },
 
-    // Waiter endpoints (no auth for now)
+    // Waiter endpoints
     getWaiterTablesStatus() {
-        return this.customerRequest('/waiter/tables/status');
+        return this.staffRequest('/waiter/tables/status');
     },
 
     getWaiterReadyItems() {
-        return this.customerRequest('/waiter/orders/ready-items');
+        return this.staffRequest('/waiter/orders/ready-items');
     },
 
     getWaiterServedToday() {
-        return this.customerRequest('/waiter/orders/served-today');
+        return this.staffRequest('/waiter/orders/served-today');
     },
 
     getWaiterBill(tableNumber) {
-        return this.customerRequest(`/waiter/bill/${tableNumber}`);
+        return this.staffRequest(`/waiter/bill/${tableNumber}`);
     },
 
     deliverWaiterItem(itemId) {
-        return this.customerRequest(`/waiter/items/${itemId}/deliver`, { method: 'POST' });
+        return this.staffRequest(`/waiter/items/${itemId}/deliver`, { method: 'POST' });
     },
 
     closeWaiterTable(tableNumber, payment_method = null) {
@@ -218,7 +249,7 @@ const api = {
             qs.set('payment_method', payment_method);
         }
         const suffix = qs.toString() ? `?${qs.toString()}` : '';
-        return this.customerRequest(`/waiter/tables/${tableNumber}/close${suffix}`, {
+        return this.staffRequest(`/waiter/tables/${tableNumber}/close${suffix}`, {
             method: 'POST',
             body: JSON.stringify(payload)
         });

@@ -14,6 +14,7 @@ from services.close_request_store import clear_close_request
 from services.activity_store import list_events, log_event, summarize_dishes
 from services.time_service import now_local_naive
 from services.order_note_store import get_order_note, clear_order_note
+from services.auth_service import active_sessions, staff_token
 import json
 import socket
 import ipaddress
@@ -21,9 +22,6 @@ import subprocess
 import re
 
 manager_bp = Blueprint('manager', __name__)
-
-# Simple token storage (in production use Redis)
-active_sessions = {}
 
 
 def _restaurant_meta(manager: 'Manager' = None):
@@ -182,6 +180,14 @@ def manager_public_origin():
     origin = best_origin or req_origin or ""
 
     return jsonify({"origin": origin, "best_origin": best_origin, "request_origin": req_origin, "candidates": ips})
+
+
+@manager_bp.route("/staff-access", methods=["GET"])
+def manager_staff_access():
+    token = request.headers.get("Authorization")
+    if not token or token not in active_sessions:
+        return jsonify({"error": "Unauthorized"}), 401
+    return jsonify({"chef_token": staff_token("chef"), "waiter_token": staff_token("waiter")})
 
 
 @manager_bp.route('/uploads/image', methods=['POST'])
