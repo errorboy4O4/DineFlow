@@ -1292,7 +1292,8 @@ def manager_analytics():
     gst_sum = round(subtotal_sum * (rate / 100.0), 2)
     total_sum = round(subtotal_sum + gst_sum, 2)
 
-    avg_order = round((subtotal_sum / orders_closed), 2) if orders_closed else 0.0
+    # Same basis as revenue_total (incl. GST): what customers actually paid per closed bill.
+    avg_order = round((total_sum / orders_closed), 2) if orders_closed else 0.0
 
     # Items sold (closed range)
     total_items_sold = int(
@@ -1441,67 +1442,6 @@ def manager_analytics():
         },
         'series': series,
         'top_dishes': top_dishes,
-        'top_tables': top_tables,
-        'generated_at': now_local_naive().isoformat()
-    })
-
-    # Top dishes in range (Python aggregate for custom items)
-    items = (
-        OrderItem.query.join(OrderBatch, OrderItem.order_batch_id == OrderBatch.id)
-        .join(Order, OrderBatch.order_id == Order.id)
-        .filter(Order.status == 'closed')
-        .filter(Order.closed_at.isnot(None))
-        .filter(Order.closed_at >= start)
-        .filter(Order.closed_at < end)
-        .all()
-    )
-
-    dish_map = {}
-    total_items_sold = 0
-    for it in items:
-        name = it.dish.name if it.dish else (it.custom_name or 'Custom Dish')
-        qty = int(it.quantity or 0)
-        amt = float(it.unit_price or 0) * qty
-        total_items_sold += qty
-        if name not in dish_map:
-            dish_map[name] = {'name': name, 'qty': 0, 'revenue': 0.0}
-        dish_map[name]['qty'] += qty
-        dish_map[name]['revenue'] += amt
-
-    top = list(dish_map.values())
-    top.sort(key=lambda x: (x['revenue'], x['qty']), reverse=True)
-    top = top[:10]
-
-    # Table performance
-    table_rows = (
-        closed_q.join(RestaurantTable, Order.table_id == RestaurantTable.id)
-        .with_entities(RestaurantTable.table_number, func.count(Order.id), func.coalesce(func.sum(Order.total_amount), 0))
-        .group_by(RestaurantTable.table_number)
-        .order_by(func.coalesce(func.sum(Order.total_amount), 0).desc())
-        .limit(10)
-        .all()
-    )
-    top_tables = [{'table_number': int(tn), 'orders': int(c), 'subtotal': float(s or 0)} for tn, c, s in table_rows]
-
-    open_orders = Order.query.filter_by(status='open').count()
-
-    return jsonify({
-        'range': {
-            'from': start.date().isoformat(),
-            'to': (end - timedelta(days=1)).date().isoformat(),
-        },
-        'gst_rate': rate,
-        'summary': {
-            'orders_closed': orders_closed,
-            'orders_open': int(open_orders or 0),
-            'items_sold': int(total_items_sold or 0),
-            'revenue_subtotal': round(subtotal_sum, 2),
-            'revenue_gst': gst_sum,
-            'revenue_total': total_sum,
-            'avg_order_value': avg_order,
-        },
-        'series': series,
-        'top_dishes': top,
         'top_tables': top_tables,
         'generated_at': now_local_naive().isoformat()
     })

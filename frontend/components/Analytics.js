@@ -46,7 +46,7 @@ export default {
           <div class="panel" style="padding:1rem;border-left:4px solid #8B6347;">
             <div style="color:#9C8E84;font-weight:900;font-size:0.78rem;text-transform:uppercase;letter-spacing:0.08em;">Avg Order</div>
             <div style="font-weight:900;font-size:1.6rem;color:#1A1208;margin-top:0.25rem;">₹{{ fmt(summary.avg_order_value) }}</div>
-            <div style="color:#6B5744;font-weight:800;font-size:0.82rem;margin-top:0.2rem;">Based on closed bills</div>
+            <div style="color:#6B5744;font-weight:800;font-size:0.82rem;margin-top:0.2rem;">Per closed bill, incl. GST</div>
           </div>
           <div class="panel" style="padding:1rem;border-left:4px solid #E63946;">
             <div style="color:#9C8E84;font-weight:900;font-size:0.78rem;text-transform:uppercase;letter-spacing:0.08em;">Items Sold</div>

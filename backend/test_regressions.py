@@ -207,3 +207,22 @@ class TestManagerJwt:
         tok = login(client)
         assert client.post("/api/manager/logout", headers=auth(tok)).status_code == 200
         assert client.get("/api/manager/settings", headers=auth(tok)).status_code == 401
+
+
+class TestAnalyticsBasis:
+
+    def test_avg_order_value_uses_same_basis_as_revenue_total(self, app, client):
+        from datetime import datetime
+        seed_manager(app)  # gst_rate 5
+        tok = login(client)
+        for n, amount in ((1, 100.0), (2, 300.0)):
+            ids = seed_full_order(app, table_number=n, dish_name=f"D{n}", batch_status="delivered", kitchen_status="delivered")
+            with app.app_context():
+                o = db.session.get(Order, ids["order_id"])
+                o.total_amount = amount
+                o.status = "closed"
+                o.closed_at = datetime.now()
+                db.session.commit()
+        s = client.get("/api/manager/analytics", headers=auth(tok)).get_json()["summary"]
+        assert s["revenue_total"] == 420.0
+        assert s["avg_order_value"] == 210.0

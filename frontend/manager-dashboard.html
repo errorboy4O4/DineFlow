@@ -1004,7 +1004,7 @@
           for (const o of (pendingOrders.value || [])) {
             for (const it of (o?.items || [])) pendingApprovalItems += Number(it?.qty || 0) || 0;
           }
-          const avgOrderValue = Number((weekRes?.summary?.avg_order_value ?? todayRes?.summary?.avg_order_value ?? 0) || 0);
+          const avgOrderValue = Number(weekRes?.summary?.avg_order_value || 0);
 
           // Cancelled today: count rejected events in the (temporary) activity store.
           let cancelled = 0;

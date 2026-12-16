@@ -341,7 +341,7 @@ export default {
       const trend = Number(this.stats?.revenueTrendPercent || 0);
       const trendAbs = Math.round(Math.abs(trend) * 10) / 10;
       const trendUp = trend >= 0;
-      const trendText = `${trendAbs}% vs last week`;
+      const trendText = `${trendAbs}% vs same day last week`;
 
       const active = String(Number(this.stats?.activeOrders || 0));
       const completedToday = String(Number(this.stats?.completedToday || 0));
@@ -358,7 +358,7 @@ export default {
 
       return [
         {
-          label: "Today's Revenue",
+          label: "Today's Revenue (incl. GST)",
           value: revenue,
           sub: trendText,
           subIcon: trendUp ? "bi bi-arrow-up-right" : "bi bi-arrow-down-right",
@@ -388,7 +388,7 @@ export default {
           color: "#0369A1",
         },
         {
-          label: "Avg Order Value",
+          label: "Avg Order Value (7 days)",
           value: aov,
           sub: pendingSub,
           subIcon: null,
