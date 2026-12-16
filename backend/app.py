@@ -20,26 +20,10 @@ from seed_data import (
     apply_demo_stock_levels,
 )
 
-# Import blueprints
-try:
-    from routes.manager_route import manager_bp
-except ImportError:
-    manager_bp = None
-
-try:
-    from routes.customers_route import customer_bp
-except ImportError:
-    customer_bp = None
-
-try:
-    from routes.chef_route import chef_bp
-except ImportError:
-    chef_bp = None
-
-try:
-    from routes.waiter_route import waiter_bp
-except ImportError:
-    waiter_bp = None
+from routes.manager_route import manager_bp
+from routes.customers_route import customer_bp
+from routes.chef_route import chef_bp
+from routes.waiter_route import waiter_bp
 
 app = Flask(__name__)
 app.config.from_object(Config)
@@ -61,18 +45,10 @@ db.init_app(app)
 def health():
     return jsonify({"status": "ok", "message": "Restaurant Management API"})
 
-# Register manager blueprint
-if manager_bp:
-    app.register_blueprint(manager_bp, url_prefix="/api/manager")
-
-if customer_bp:
-    app.register_blueprint(customer_bp, url_prefix="/api/customer")
-
-if chef_bp:
-    app.register_blueprint(chef_bp, url_prefix="/api/chef")
-
-if waiter_bp:
-    app.register_blueprint(waiter_bp, url_prefix="/api/waiter")
+app.register_blueprint(manager_bp, url_prefix="/api/manager")
+app.register_blueprint(customer_bp, url_prefix="/api/customer")
+app.register_blueprint(chef_bp, url_prefix="/api/chef")
+app.register_blueprint(waiter_bp, url_prefix="/api/waiter")
 
 # Serve frontend static files (AFTER API routes)
 @app.route("/", defaults={"path": ""})
