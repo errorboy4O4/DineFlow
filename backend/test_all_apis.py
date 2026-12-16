@@ -34,7 +34,9 @@ def _create_test_app():
     app.config["TESTING"] = True
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SECRET_KEY"] = Config.SECRET_KEY
+    app.config["SECRET_KEY"] = "test-secret-key"
+    # Legacy API tests run with demo conveniences on; test_regressions.py turns it off per test.
+    app.config["DEMO_MODE"] = True
 
     CORS(app)
     db.init_app(app)
@@ -1342,12 +1344,11 @@ class TestCustomerTables:
         assert r.status_code == 200
         assert len(r.get_json()["tables"]) == 2
 
-    def test_tables_have_tokens(self, app, client):
+    def test_tables_do_not_expose_tokens(self, app, client):
         seed_table(app, 1)
         r = client.get("/api/customer/tables")
         t = r.get_json()["tables"][0]
-        assert "table_token" in t
-        assert len(t["table_token"]) > 0
+        assert "table_token" not in t
 
 
 # ═══════════════════════════════════════════════════════

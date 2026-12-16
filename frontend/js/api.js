@@ -129,6 +129,10 @@ const api = {
         return this.customerRequest('/customer/tables');
     },
 
+    joinCustomerTable(tableNumber) {
+        return this.customerRequest(`/customer/tables/${encodeURIComponent(tableNumber)}/join`, { method: 'POST' });
+    },
+
     getCustomerMenu() {
         return this.customerRequest('/customer/menu');
     },

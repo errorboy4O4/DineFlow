@@ -61,8 +61,14 @@ export default {
       }
     };
 
-    const select = (t) => {
-      emit('table-selected', t);
+    const select = async (t) => {
+      error.value = '';
+      try {
+        const res = await api.joinCustomerTable(t.table_number);
+        emit('table-selected', { table_number: res.table_number, table_token: res.table_token });
+      } catch (e) {
+        error.value = e?.message || 'Could not open this table';
+      }
     };
 
     onMounted(load);

@@ -1,4 +1,4 @@
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, current_app, jsonify, request
 import json
 import re
 import math
@@ -497,7 +497,7 @@ def _check_stock_for_dish(dish: Dish, qty: int):
 
 @customer_bp.route("/tables", methods=["GET"])
 def customer_tables():
-    # Public endpoint: tables + tokens are meant to be scannable via QR anyway.
+    # Public: table numbers only. Tokens are the customer credential and come from the table QR.
     tables = (
         RestaurantTable.query.filter_by(is_active=True)
         .order_by(RestaurantTable.table_number.asc())
@@ -505,16 +505,23 @@ def customer_tables():
     )
     return jsonify(
         {
-            "tables": [
-                {
-                    "id": t.id,
-                    "table_number": t.table_number,
-                    "table_token": t.table_token,
-                }
-                for t in tables
-            ]
+            "tables": [{"id": t.id, "table_number": t.table_number} for t in tables],
+            "picker_enabled": bool(current_app.config.get("DEMO_MODE")),
         }
     )
+
+
+@customer_bp.route("/tables/<int:table_number>/join", methods=["POST"])
+def customer_join_table(table_number: int):
+    if not current_app.config.get("DEMO_MODE"):
+        return jsonify({
+            "error": "Please scan the QR code on your table to start ordering.",
+            "code": "QR_REQUIRED",
+        }), 403
+    table = RestaurantTable.query.filter_by(table_number=table_number, is_active=True).first()
+    if not table:
+        return jsonify({"error": "Table not found"}), 404
+    return jsonify({"table_number": table.table_number, "table_token": table.table_token})
 
 
 @customer_bp.route("/menu", methods=["GET"])

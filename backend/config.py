@@ -7,7 +7,18 @@ env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 # This avoids confusion when Windows session env vars are already set.
 load_dotenv(dotenv_path=env_path, override=True)
 
+
+def env_flag(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 class Config:
+    # Demo conveniences: manual table picker, open chef/waiter pages, demo manager seed.
+    DEMO_MODE = env_flag("DINEFLOW_DEMO_MODE")
+
     SECRET_KEY = os.environ.get('SECRET_KEY') or 'dev-secret-key-change-in-production'
 
     # Timezone used for storing/displaying local timestamps (sqlite stores naive datetimes).

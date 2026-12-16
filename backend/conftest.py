@@ -34,7 +34,9 @@ def _create_test_app():
     app.config["TESTING"] = True
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SECRET_KEY"] = Config.SECRET_KEY
+    app.config["SECRET_KEY"] = "test-secret-key"
+    # Legacy API tests run with demo conveniences on; test_regressions.py turns it off per test.
+    app.config["DEMO_MODE"] = True
 
     CORS(app)
     db.init_app(app)
