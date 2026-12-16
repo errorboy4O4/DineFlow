@@ -8,6 +8,8 @@ from services.activity_store import log_event, summarize_dishes
 from services.time_service import now_local_naive
 from services.order_note_store import clear_order_note
 from services.auth_service import require_staff
+from services.billing import bill_totals, restaurant_meta
+from services.http_utils import server_error
 
 waiter_bp = Blueprint("waiter", __name__)
 
@@ -193,92 +195,40 @@ def waiter_bill(table_number: int):
     if not table:
         return jsonify({"error": "Table not found"}), 404
 
+    manager = Manager.query.first()
+    restaurant = restaurant_meta(manager, include_email=False)
     order = (
         Order.query.filter_by(table_id=table.id, status="open")
         .order_by(Order.created_at.desc())
         .first()
     )
     if not order:
-        return jsonify(
-            {
-                "restaurant": {
-                    "restaurant_name": (getattr(Manager.query.first(), "restaurant_name", None) or "DineFlow Kitchen"),
-                    "address": (getattr(Manager.query.first(), "address", None) or ""),
-                    "gstin": (getattr(Manager.query.first(), "gstin", None) or ""),
-                    "phone_number": (getattr(Manager.query.first(), "phone_number", None) or ""),
-                    "gst_rate": float(getattr(Manager.query.first(), "gst_rate", None) or 5),
-                    "bill_terms": (getattr(Manager.query.first(), "bill_terms", None) or ""),
-                    "qr_image_path": (getattr(Manager.query.first(), "qr_image_path", None) or ""),
-                    "show_restaurant_name": bool(getattr(Manager.query.first(), "bill_show_restaurant_name", True)),
-                    "show_address": bool(getattr(Manager.query.first(), "bill_show_address", True)),
-                    "show_gstin": bool(getattr(Manager.query.first(), "bill_show_gstin", True)),
-                    "show_phone": bool(getattr(Manager.query.first(), "bill_show_phone", True)),
-                },
-                "table_number": table_number,
-                "order": None,
-                "items": [],
-                "subtotal": 0,
-                "gst": 0,
-                "service_charge": 0,
-                "total": 0,
-            }
-        )
-
-    # Aggregate items by dish name + price
-    items = {}
-    for b in (order.batches or []):
-        for it in (b.items or []):
-            name = it.dish.name if it.dish else (it.custom_name or "Custom Dish")
-            key = f"{name}::{float(it.unit_price or 0)}"
-            if key not in items:
-                items[key] = {"name": name, "qty": 0, "unit_price": float(it.unit_price or 0)}
-            items[key]["qty"] += int(it.quantity or 0)
-
-    line_items = []
-    for v in items.values():
-        line_items.append(
-            {
-                "name": v["name"],
-                "qty": v["qty"],
-                "amount": round(v["qty"] * v["unit_price"], 2),
-            }
-        )
-    line_items.sort(key=lambda x: x["name"])
-
-    subtotal = float(order.total_amount or 0)
-    rate = float(getattr(Manager.query.first(), "gst_rate", None) or 5)
-    gst = round(subtotal * (rate / 100.0), 2)
-    service = 0.0
-    total = round(subtotal + gst + service, 2)
-
-    return jsonify(
-        {
-            "restaurant": {
-                "restaurant_name": (getattr(Manager.query.first(), "restaurant_name", None) or "DineFlow Kitchen"),
-                "address": (getattr(Manager.query.first(), "address", None) or ""),
-                "gstin": (getattr(Manager.query.first(), "gstin", None) or ""),
-                "phone_number": (getattr(Manager.query.first(), "phone_number", None) or ""),
-                    "gst_rate": float(getattr(Manager.query.first(), "gst_rate", None) or 5),
-                    "bill_terms": (getattr(Manager.query.first(), "bill_terms", None) or ""),
-                    "qr_image_path": (getattr(Manager.query.first(), "qr_image_path", None) or ""),
-                    "show_restaurant_name": bool(getattr(Manager.query.first(), "bill_show_restaurant_name", True)),
-                    "show_address": bool(getattr(Manager.query.first(), "bill_show_address", True)),
-                    "show_gstin": bool(getattr(Manager.query.first(), "bill_show_gstin", True)),
-                    "show_phone": bool(getattr(Manager.query.first(), "bill_show_phone", True)),
-            },
+        return jsonify({
+            "restaurant": restaurant,
             "table_number": table_number,
-            "order": {
-                "id": order.id,
-                "status": order.status,
-                "created_at": order.created_at.isoformat() if order.created_at else None,
-            },
-            "items": line_items,
-            "subtotal": subtotal,
-            "gst": gst,
-            "service_charge": service,
-            "total": total,
-        }
-    )
+            "order": None,
+            "items": [],
+            "subtotal": 0,
+            "gst": 0,
+            "service_charge": 0,
+            "total": 0,
+        })
+
+    totals = bill_totals(order, manager)
+    return jsonify({
+        "restaurant": restaurant,
+        "table_number": table_number,
+        "order": {
+            "id": order.id,
+            "status": order.status,
+            "created_at": order.created_at.isoformat() if order.created_at else None,
+        },
+        "items": totals["items"],
+        "subtotal": totals["subtotal"],
+        "gst": totals["gst"],
+        "service_charge": totals["service_charge"],
+        "total": totals["total"],
+    })
 
 
 @waiter_bp.route("/items/<int:item_id>/deliver", methods=["POST"])
@@ -342,9 +292,9 @@ def waiter_deliver_item(item_id: int):
         except Exception:
             pass
         return jsonify({"success": True, "batch_status": batch.status})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return server_error("waiter request failed")
 
 
 @waiter_bp.route("/tables/<int:table_number>/close", methods=["POST"])
@@ -396,11 +346,7 @@ def waiter_close_table(table_number: int):
         order.closed_at = now_local_naive()
         db.session.commit()
         try:
-            subtotal = float(order.total_amount or 0)
-            rate = float(getattr(Manager.query.first(), "gst_rate", None) or 5)
-            gst = round(subtotal * (rate / 100.0), 2)
-            service = 0.0
-            amount = round(subtotal + gst + service, 2)
+            amount = bill_totals(order)["total"]
             log_event(
                 "payment_received",
                 f"Payment received · Order closed · Table {table_number} (Order #{order.id})",
@@ -411,6 +357,6 @@ def waiter_close_table(table_number: int):
         except Exception:
             pass
         return jsonify({"success": True})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return server_error("waiter request failed")

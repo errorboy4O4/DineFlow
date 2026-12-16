@@ -293,8 +293,8 @@ export default {
       this.form.address = s.address || '';
       this.form.gstin = s.gstin || '';
       this.form.phone_number = s.phone_number || '';
-      this.form.custom_dish_profit_margin = Number(s.custom_dish_profit_margin || 30);
-      this.form.gst_rate = Number(s.gst_rate || 5);
+      this.form.custom_dish_profit_margin = Number(s.custom_dish_profit_margin ?? 30);
+      this.form.gst_rate = Number(s.gst_rate ?? 5);
       this.form.bill_terms = s.bill_terms || '';
       this.form.qr_image_path = s.qr_image_path || '';
       this.form.show_restaurant_name = (s.show_restaurant_name !== false);

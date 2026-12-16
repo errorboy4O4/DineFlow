@@ -9,10 +9,14 @@ from services.close_request_store import set_close_request
 from services.ai_service import generate_custom_dish_recipe, generate_custom_dish_steps
 from services.activity_store import log_event, summarize_dishes
 from services.order_note_store import set_order_note, get_order_note
+from services.billing import custom_margin
+from services.http_utils import bad_json, json_body, server_error
 
 customer_bp = Blueprint("customer", __name__)
 
 _NON_FOOD_MESSAGE = "I don't have any knowledge in this field. Ask me anything you want to eat."
+_AI_UNAVAILABLE = "The AI chef is unavailable right now. Please try again."
+MAX_QTY_PER_DISH = 50
 
 def _norm_name(s: str) -> str:
     s = str(s or "").strip().lower()
@@ -88,9 +92,8 @@ def _inventory_ingredients():
         return Ingredient.query.all()
 
 def _manager_custom_margin_percent() -> float:
-    m = Manager.query.first()
     try:
-        v = float(getattr(m, "custom_dish_profit_margin", None) or 30.0) if m else 30.0
+        v = custom_margin()
     except Exception:
         v = 30.0
     if v < 0:
@@ -483,18 +486,6 @@ def _batch_to_json(batch: OrderBatch):
     }
 
 
-def _check_stock_for_dish(dish: Dish, qty: int):
-    # Validate stock for the requested qty at order time.
-    for di in (dish.ingredients or []):
-        ing = di.ingredient
-        required = float(di.quantity_required or 0) * float(qty)
-        if ing is None:
-            continue
-        if float(ing.current_quantity or 0) < required:
-            return False, f"Low stock: {ing.name}"
-    return True, None
-
-
 @customer_bp.route("/tables", methods=["GET"])
 def customer_tables():
     # Public: table numbers only. Tokens are the customer credential and come from the table QR.
@@ -532,7 +523,9 @@ def customer_menu():
 
 @customer_bp.route("/ai/custom-dish", methods=["POST"])
 def customer_ai_custom_dish():
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
 
     # Require valid table session to use AI.
     table_number = data.get('table_number')
@@ -612,8 +605,9 @@ def customer_ai_custom_dish():
             dish["steps"] = steps_obj.get("steps") or []
             dish["notes"] = steps_obj.get("notes") or (dish.get("notes") or "")
             dish["servings"] = 1
-        except Exception as e:
-            return jsonify({"error": str(e) or "AI could not generate cooking steps. Please try again."}), 400
+        except Exception:
+            current_app.logger.exception("AI step generation failed")
+            return jsonify({"error": _AI_UNAVAILABLE}), 502
         dish["base_cost"] = float(round(base_cost, 2))
         dish["profit_margin_percent"] = float(round(margin, 2))
         dish["price"] = float(price)
@@ -632,11 +626,9 @@ def customer_ai_custom_dish():
             dish["missing_ingredients"] = list(dict.fromkeys(missing))[:10]
 
         return jsonify({'success': True, 'dish': dish}), 200
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        print(f"AI Error: {str(e)}")
-        return jsonify({'error': str(e)}), 400
+    except Exception:
+        current_app.logger.exception("AI custom dish failed")
+        return jsonify({"error": _AI_UNAVAILABLE}), 502
 
 
 
@@ -699,7 +691,9 @@ def customer_order_history():
 
 @customer_bp.route("/orders/place", methods=["POST"])
 def customer_place_order():
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
     table_number = data.get("table_number")
     table_token = data.get("table_token")
     table = _table_from_auth(table_number, table_token)
@@ -719,23 +713,38 @@ def customer_place_order():
     if not isinstance(items, list) or len(items) == 0:
         return jsonify({"error": "No items provided"}), 400
 
-    normalized = []
+    quantities = {}
     for it in items:
         if not isinstance(it, dict):
-            continue
-        dish_id = it.get("dish_id") or it.get("id")
-        qty = it.get("quantity") or it.get("qty") or 0
+            return jsonify({"error": "Invalid item"}), 400
         try:
-            dish_id = int(dish_id)
-            qty = int(qty)
-        except Exception:
-            continue
+            dish_id = int(it.get("dish_id") or it.get("id"))
+            qty = int(it.get("quantity") or it.get("qty") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"error": "Invalid item"}), 400
         if dish_id <= 0 or qty <= 0:
-            continue
-        normalized.append((dish_id, qty))
+            return jsonify({"error": "Quantities must be positive whole numbers"}), 400
+        quantities[dish_id] = quantities.get(dish_id, 0) + qty
 
-    if len(normalized) == 0:
+    if not quantities:
         return jsonify({"error": "No valid items provided"}), 400
+    if any(q > MAX_QTY_PER_DISH for q in quantities.values()):
+        return jsonify({"error": f"At most {MAX_QTY_PER_DISH} of one dish per order"}), 400
+
+    dishes = {}
+    needed = {}
+    for dish_id, qty in quantities.items():
+        dish = db.session.get(Dish, dish_id)
+        if not dish or not dish.is_active or not dish.is_visible:
+            return jsonify({"error": f"Dish not available (id {dish_id})"}), 400
+        dishes[dish_id] = dish
+        for di in (dish.ingredients or []):
+            if di.ingredient is not None:
+                prev = needed.get(di.ingredient.id, (di.ingredient, 0.0))[1]
+                needed[di.ingredient.id] = (di.ingredient, prev + float(di.quantity_required or 0) * qty)
+    for ing, required in needed.values():
+        if float(ing.current_quantity or 0) < required:
+            return jsonify({"error": f"Low stock: {ing.name}"}), 400
 
     # Find or create an open order for this table.
     order = Order.query.filter_by(table_id=table.id, status="open").order_by(Order.created_at.desc()).first()
@@ -748,29 +757,18 @@ def customer_place_order():
     db.session.add(batch)
     db.session.flush()  # get batch.id
 
-    # Add items
     total = 0.0
-    for dish_id, qty in normalized:
-        dish = Dish.query.get(dish_id)
-        if not dish or not dish.is_active or not dish.is_visible:
-            db.session.rollback()
-            return jsonify({"error": f"Dish not available (id {dish_id})"}), 400
-
-        ok, msg = _check_stock_for_dish(dish, qty)
-        if not ok:
-            db.session.rollback()
-            return jsonify({"error": msg}), 400
-
+    for dish_id, qty in quantities.items():
+        dish = dishes[dish_id]
         unit_price = _dish_price(dish)
-        oi = OrderItem(
+        db.session.add(OrderItem(
             order_batch_id=batch.id,
             dish_id=dish.id,
             quantity=qty,
             unit_price=unit_price,
             is_custom=False,
             kitchen_status="queued",
-        )
-        db.session.add(oi)
+        ))
         total += unit_price * qty
 
     # Update order running total (simple roll-up).
@@ -804,9 +802,9 @@ def customer_place_order():
         except Exception:
             pass
         return jsonify({"success": True, "batch": _batch_to_json(created)}), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return server_error("customer order failed")
 
 
 @customer_bp.route("/orders/request-close", methods=["POST"])
@@ -815,7 +813,9 @@ def customer_request_close():
     Customer requests waiter for payment / closing the bill.
     Body: { table_number, table_token }
     """
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
     table_number = data.get("table_number")
     table_token = data.get("table_token")
     table = _table_from_auth(table_number, table_token)
@@ -845,10 +845,14 @@ def customer_create_custom_dish_order():
     Requires manager approval before kitchen receives it.
     Body: { table_number, table_token, dish_data }
     """
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
     table_number = data.get("table_number")
     table_token = data.get("table_token")
     dish_data = data.get("dish_data") or {}
+    if not isinstance(dish_data, dict):
+        return jsonify({"error": "Invalid dish data"}), 400
 
     note = data.get("note")
     if note is None:
@@ -915,8 +919,10 @@ def customer_create_custom_dish_order():
                 )
                 payload_recipe["steps"] = steps_obj.get("steps") or []
                 payload_recipe["notes"] = steps_obj.get("notes") or (payload_recipe.get("notes") or "")
-            except Exception as e:
-                return jsonify({"error": str(e) or "AI could not generate cooking steps. Please try again."}), 400
+            except Exception:
+                db.session.rollback()
+                current_app.logger.exception("AI step generation failed")
+                return jsonify({"error": _AI_UNAVAILABLE}), 502
         else:
             payload_recipe["steps"] = [str(s).strip() for s in steps_in if isinstance(s, str) and s.strip()]
             if not isinstance(payload_recipe.get("notes"), str):
@@ -984,6 +990,6 @@ def customer_create_custom_dish_order():
             "batch": _batch_to_json(created_batch)
         }), 201
         
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return server_error("customer order failed")

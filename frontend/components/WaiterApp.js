@@ -118,7 +118,7 @@ export default {
 
               <div class="bill-sum">
                 <div class="sum-row"><span>Subtotal</span><b>&#8377;{{ Math.round(Number(bill.subtotal||0)) }}</b></div>
-                <div class="sum-row"><span>GST ({{ Math.round(Number(bill?.restaurant?.gst_rate || 5)) }}%)</span><b>&#8377;{{ Math.round(Number(bill.gst||0)) }}</b></div>
+                <div class="sum-row"><span>GST ({{ Math.round(Number(bill?.restaurant?.gst_rate ?? 5)) }}%)</span><b>&#8377;{{ Math.round(Number(bill.gst||0)) }}</b></div>
                 <div class="sum-total"><span>Total</span><b>&#8377;{{ Math.round(Number(bill.total||0)) }}</b></div>
               </div>
             </div>

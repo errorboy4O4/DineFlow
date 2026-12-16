@@ -300,7 +300,7 @@ export default {
                 <span>Subtotal</span><span>₹{{ Number(bill?.subtotal||0).toLocaleString() }}</span>
               </div>
               <div style="display:flex;justify-content:space-between;color:#6B5744;font-weight:900;padding:0.15rem 0;">
-                <span>GST ({{ Math.round(Number(bill?.restaurant?.gst_rate || 5)) }}%)</span><span>₹{{ Number(bill?.gst||0).toLocaleString() }}</span>
+                <span>GST ({{ Math.round(Number(bill?.restaurant?.gst_rate ?? 5)) }}%)</span><span>₹{{ Number(bill?.gst||0).toLocaleString() }}</span>
               </div>
               <div style="display:flex;justify-content:space-between;color:#1A1208;font-weight:900;padding:0.55rem 0 0;border-top:1px solid rgba(111,78,55,0.12);margin-top:0.35rem;">
                 <span>Total</span><span style="font-family:'Playfair Display',serif;font-size:1.35rem;color:#6F4E37;">₹{{ Number(bill?.total||0).toLocaleString() }}</span>
@@ -657,7 +657,7 @@ export default {
         (r.phone_number ? `Phone: ${r.phone_number}` : ''),
       ].filter(Boolean).join(' | ');
 
-      const restRate = Number(r.gst_rate || 5);
+      const restRate = Number(r.gst_rate ?? 5);
       const restTerms = String(r.bill_terms || '');
 
       const rows = (b.items || []).map((it) => `
@@ -697,7 +697,7 @@ export default {
             </table>
             <div class="totals">
               <div><span>Subtotal</span><span>Rs. ${Number(b.subtotal||0).toLocaleString()}</span></div>
-              <div><span>GST (${Number(restRate||5)}%)</span><span>Rs. ${Number(b.gst||0).toLocaleString()}</span></div>
+              <div><span>GST (${Number(restRate)}%)</span><span>Rs. ${Number(b.gst||0).toLocaleString()}</span></div>
               <div class="total"><span>Total</span><span>Rs. ${Number(b.total||0).toLocaleString()}</span></div>
             </div>
             <script>window.onload = () => { window.print(); };</script>

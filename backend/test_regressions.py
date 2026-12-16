@@ -226,3 +226,137 @@ class TestAnalyticsBasis:
         s = client.get("/api/manager/analytics", headers=auth(tok)).get_json()["summary"]
         assert s["revenue_total"] == 420.0
         assert s["avg_order_value"] == 210.0
+
+
+class TestOrderValidation:
+
+    def _menu(self, app, stock=1.0):
+        from conftest import seed_ingredient, seed_dish
+        _, token = seed_table(app, 1)
+        iid = seed_ingredient(app, "Potato", "kg", stock, 1)
+        did = seed_dish(app, "Aloo", ingredient_ids=[iid], qty_required=0.4)
+        return token, did
+
+    def _place(self, client, token, items):
+        return client.post("/api/customer/orders/place",
+                           json={"table_number": 1, "table_token": token, "items": items})
+
+    def test_duplicate_lines_checked_against_stock_together(self, app, client):
+        token, did = self._menu(app, stock=1.0)  # 2 servings fit (0.8), 3 do not (1.2)
+        r = self._place(client, token, [{"dish_id": did, "qty": 2}, {"dish_id": did, "qty": 1}])
+        assert r.status_code == 400 and "stock" in r.get_json()["error"].lower()
+
+    def test_duplicate_lines_merge_into_one_item(self, app, client):
+        token, did = self._menu(app, stock=10.0)
+        r = self._place(client, token, [{"dish_id": did, "qty": 1}, {"dish_id": did, "qty": 2}])
+        assert r.status_code == 201
+        assert [(i["dish_id"], i["qty"]) for i in r.get_json()["batch"]["items"]] == [(did, 3)]
+
+    def test_quantity_cap(self, app, client):
+        token, did = self._menu(app, stock=1000.0)
+        assert self._place(client, token, [{"dish_id": did, "qty": 51}]).status_code == 400
+
+    def test_one_bad_line_rejects_whole_order(self, app, client):
+        token, did = self._menu(app, stock=10.0)
+        r = self._place(client, token, [{"dish_id": did, "qty": 1}, {"dish_id": did, "qty": -1}])
+        assert r.status_code == 400
+        with app.app_context():
+            assert Order.query.count() == 0
+
+    @pytest.mark.parametrize("body", ["not json", "[1, 2]", "null"])
+    def test_malformed_json_is_400(self, app, client, body):
+        r = client.post("/api/customer/orders/place", data=body, content_type="application/json")
+        assert r.status_code == 400
+
+
+class TestManagerValidation:
+
+    @pytest.mark.parametrize("payload", [
+        {"name": "Salt", "unit": "kg", "current_quantity": -1},
+        {"name": "Salt", "unit": "kg", "purchase_price_per_unit": -5},
+        {"name": "Salt", "unit": "kg", "current_quantity": "lots"},
+    ])
+    def test_ingredient_rejects_bad_numbers(self, app, client, payload):
+        seed_manager(app)
+        r = client.post("/api/manager/ingredients", headers=auth(login(client)), json=payload)
+        assert r.status_code == 400
+
+    def test_dish_rejects_negative_price(self, app, client):
+        seed_manager(app)
+        r = client.post("/api/manager/dishes", headers=auth(login(client)),
+                        json={"name": "Naan", "base_price": 10, "selling_price": -1})
+        assert r.status_code == 400
+
+    def test_recipe_quantity_must_be_positive(self, app, client):
+        from conftest import seed_ingredient, seed_dish
+        seed_manager(app)
+        iid = seed_ingredient(app)
+        did = seed_dish(app)
+        r = client.post(f"/api/manager/dishes/{did}/ingredients", headers=auth(login(client)),
+                        json={"ingredient_id": iid, "quantity_required": 0})
+        assert r.status_code == 400
+
+    def test_login_with_non_json_body_is_400(self, client):
+        r = client.post("/api/manager/login", data="email=x", content_type="text/plain")
+        assert r.status_code == 400
+
+    def test_settings_put_keeps_omitted_fields(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        client.put("/api/manager/settings", headers=auth(tok), json={"address": "MG Road", "gstin": "29ABC"})
+        client.put("/api/manager/settings", headers=auth(tok), json={"restaurant_name": "Spice Garden"})
+        s = client.get("/api/manager/settings", headers=auth(tok)).get_json()["settings"]
+        assert (s["restaurant_name"], s["address"], s["gstin"], s["gst_rate"]) == ("Spice Garden", "MG Road", "29ABC", 5.0)
+
+    def test_gst_rate_bounds(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        assert client.put("/api/manager/settings", headers=auth(tok), json={"gst_rate": -1}).status_code == 400
+        assert client.put("/api/manager/settings", headers=auth(tok), json={"gst_rate": 101}).status_code == 400
+
+
+class TestBilling:
+
+    def _order_with_pending_batch(self, app):
+        from models import OrderBatch
+        ids = seed_full_order(app, batch_status="accepted", kitchen_status="queued")  # 1 x 60
+        with app.app_context():
+            pending = OrderBatch(order_id=ids["order_id"], status="sent")
+            db.session.add(pending); db.session.flush()
+            db.session.add(OrderItem(order_batch_id=pending.id, dish_id=ids["dish_id"], quantity=5,
+                                     unit_price=60, kitchen_status="queued"))
+            db.session.get(Order, ids["order_id"]).total_amount = 999  # stale roll-up must not be billed
+            db.session.commit()
+        return ids
+
+    def test_bill_excludes_unapproved_batches_and_uses_line_items(self, app, client):
+        seed_manager(app)
+        ids = self._order_with_pending_batch(app)
+        b = client.get(f"/api/waiter/bill/{ids['table_number']}").get_json()
+        assert b["subtotal"] == 60.0
+        assert b["items"] == [{"name": "Test Dish", "qty": 1, "amount": 60.0}]
+        assert b["gst"] == 3.0 and b["total"] == 63.0
+
+    def test_zero_percent_gst(self, app, client):
+        seed_manager(app)
+        tok = login(client)
+        assert client.put("/api/manager/settings", headers=auth(tok), json={"gst_rate": 0}).status_code == 200
+        assert client.get("/api/manager/settings", headers=auth(tok)).get_json()["settings"]["gst_rate"] == 0
+        ids = seed_full_order(app, batch_status="accepted", kitchen_status="queued")
+        b = client.get(f"/api/waiter/bill/{ids['table_number']}").get_json()
+        assert b["gst"] == 0 and b["total"] == b["subtotal"] == 60.0
+        assert b["restaurant"]["gst_rate"] == 0
+
+
+class TestErrorMessages:
+
+    def test_ai_failure_does_not_leak_exception_text(self, app, client, monkeypatch):
+        import routes.customers_route as cr
+        def boom(_):
+            raise RuntimeError("ANTHROPIC_API_KEY not configured / internal detail")
+        monkeypatch.setattr(cr, "generate_custom_dish_recipe", boom)
+        _, token = seed_table(app, 1)
+        r = client.post("/api/customer/ai/custom-dish", json={
+            "table_number": 1, "table_token": token, "category": "Main Course", "prompt": "spicy paneer dish"})
+        assert r.status_code == 502
+        assert "ANTHROPIC" not in r.get_json()["error"]

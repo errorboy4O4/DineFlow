@@ -13,6 +13,8 @@ from services.activity_store import list_events, log_event, summarize_dishes
 from services.time_service import now_local_naive
 from services.order_note_store import get_order_note, clear_order_note
 from services.auth_service import current_manager_id, issue_manager_token, revoke_current_token, staff_token
+from services.billing import bill_totals, custom_margin, gst_rate, restaurant_meta
+from services.http_utils import bad_json, json_body, parse_number, server_error
 import json
 import socket
 import ipaddress
@@ -22,23 +24,34 @@ import re
 manager_bp = Blueprint('manager', __name__)
 
 
-def _restaurant_meta(manager: 'Manager' = None):
-    m = manager or Manager.query.first()
-    return {
-        'restaurant_name': (getattr(m, 'restaurant_name', None) or 'DineFlow Kitchen') if m else 'DineFlow Kitchen',
-        'address': (getattr(m, 'address', None) or '') if m else '',
-        'gstin': (getattr(m, 'gstin', None) or '') if m else '',
-        'phone_number': (getattr(m, 'phone_number', None) or '') if m else '',
-        'email': (getattr(m, 'email', None) or '') if m else '',
-        'gst_rate': float(getattr(m, 'gst_rate', None) or 5) if m else 5,
-        'bill_terms': (getattr(m, 'bill_terms', None) or '') if m else '',
-        'qr_image_path': (getattr(m, 'qr_image_path', None) or '') if m else '',
-        'show_restaurant_name': bool(getattr(m, 'bill_show_restaurant_name', True)) if m else True,
-        'show_address': bool(getattr(m, 'bill_show_address', True)) if m else True,
-        'show_gstin': bool(getattr(m, 'bill_show_gstin', True)) if m else True,
-        'show_phone': bool(getattr(m, 'bill_show_phone', True)) if m else True,
-        'custom_dish_profit_margin': float(getattr(m, 'custom_dish_profit_margin', None) or 30) if m else 30,
-    }
+def _restaurant_meta(manager=None):
+    return restaurant_meta(manager)
+
+
+INGREDIENT_NUMBERS = {
+    'current_quantity': ('Stock quantity', {}),
+    'purchase_price_per_unit': ('Purchase price', {}),
+    'low_stock_threshold': ('Low-stock threshold', {}),
+}
+DISH_NUMBERS = {
+    'base_price': ('Cost price', {}),
+    'selling_price': ('Selling price', {}),
+}
+RECIPE_NUMBERS = {
+    'quantity_required': ('Quantity required', {'exclusive_min': True}),
+}
+
+
+def _validated_numbers(data, specs):
+    """Validate the numeric fields present (and non-null) in data. Returns (values, error)."""
+    out = {}
+    for key, (label, opts) in specs.items():
+        if data.get(key) is not None:
+            value, err = parse_number(data[key], label, **opts)
+            if err:
+                return None, err
+            out[key] = value
+    return out, None
 
 
 def _uploads_dir():
@@ -220,8 +233,8 @@ def upload_image():
         f.save(save_path)
         # Path stored in DB should be relative to /frontend root.
         return jsonify({'success': True, 'path': f"assets/images/{unique}"}), 201
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        return server_error("image upload failed")
 
 
 # ════════════════════════════════════════════════════════════════════════
@@ -256,7 +269,9 @@ def ensure_tables():
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
     try:
         count = int(data.get('count', 0))
     except Exception:
@@ -291,9 +306,9 @@ def ensure_tables():
                 } for t in tables
             ]
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/tables/clear', methods=['POST'])
@@ -308,13 +323,15 @@ def clear_tables():
         RestaurantTable.query.update({RestaurantTable.is_active: False})
         db.session.commit()
         return jsonify({'success': True})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 @manager_bp.route('/login', methods=['POST'])
 def login():
-    data = request.get_json()
+    data = json_body()
+    if data is None:
+        return bad_json()
     email = data.get('email')
     password = data.get('password')
 
@@ -352,41 +369,42 @@ def manager_settings():
             'address': getattr(manager, 'address', None) or '',
             'gstin': getattr(manager, 'gstin', None) or '',
             'phone_number': getattr(manager, 'phone_number', None) or '',
-            'gst_rate': float(getattr(manager, 'gst_rate', None) or 5),
+            'gst_rate': gst_rate(manager),
             'bill_terms': getattr(manager, 'bill_terms', None) or '',
             'qr_image_path': getattr(manager, 'qr_image_path', None) or '',
             'show_restaurant_name': bool(getattr(manager, 'bill_show_restaurant_name', True)),
             'show_address': bool(getattr(manager, 'bill_show_address', True)),
             'show_gstin': bool(getattr(manager, 'bill_show_gstin', True)),
             'show_phone': bool(getattr(manager, 'bill_show_phone', True)),
-            'custom_dish_profit_margin': float(getattr(manager, 'custom_dish_profit_margin', None) or 30),
+            'custom_dish_profit_margin': custom_margin(manager),
             'email': manager.email,
         }})
 
-    data = request.get_json() or {}
-    manager.restaurant_name = (data.get('restaurant_name') or '').strip() or None
-    manager.address = (data.get('address') or '').strip() or None
-    manager.gstin = (data.get('gstin') or '').strip() or None
-    manager.phone_number = (data.get('phone_number') or '').strip() or None
-    try:
-        gr = data.get('gst_rate', None)
-        manager.gst_rate = float(gr) if (gr is not None and str(gr).strip() != '') else None
-    except Exception:
-        manager.gst_rate = manager.gst_rate
+    data = json_body()
+    if data is None:
+        return bad_json()
 
-    manager.bill_terms = (data.get('bill_terms') or '').strip() or None
-    manager.qr_image_path = (data.get('qr_image_path') or '').strip() or None
+    for key in ('restaurant_name', 'address', 'gstin', 'phone_number', 'bill_terms', 'qr_image_path'):
+        if key in data:
+            setattr(manager, key, str(data.get(key) or '').strip() or None)
 
-    try:
-        if 'custom_dish_profit_margin' in data:
-            pm = data.get('custom_dish_profit_margin', None)
-            manager.custom_dish_profit_margin = float(pm) if (pm is not None and str(pm).strip() != '') else manager.custom_dish_profit_margin
-            if manager.custom_dish_profit_margin is not None and manager.custom_dish_profit_margin < 0:
-                manager.custom_dish_profit_margin = 0.0
-            if manager.custom_dish_profit_margin is not None and manager.custom_dish_profit_margin > 500:
-                manager.custom_dish_profit_margin = 500.0
-    except Exception:
-        manager.custom_dish_profit_margin = manager.custom_dish_profit_margin
+    if 'gst_rate' in data:
+        gr = data.get('gst_rate')
+        if gr is None or str(gr).strip() == '':
+            manager.gst_rate = None
+        else:
+            value, err = parse_number(gr, 'GST rate', minimum=0, maximum=100)
+            if err:
+                return jsonify({'error': err}), 400
+            manager.gst_rate = value
+
+    if 'custom_dish_profit_margin' in data:
+        pm = data.get('custom_dish_profit_margin')
+        if pm is not None and str(pm).strip() != '':
+            value, err = parse_number(pm, 'Profit margin', minimum=float('-inf'))
+            if err:
+                return jsonify({'error': err}), 400
+            manager.custom_dish_profit_margin = min(500.0, max(0.0, value))
 
     if 'show_restaurant_name' in data: manager.bill_show_restaurant_name = bool(data.get('show_restaurant_name'))
     if 'show_address' in data: manager.bill_show_address = bool(data.get('show_address'))
@@ -396,9 +414,9 @@ def manager_settings():
     try:
         db.session.commit()
         return jsonify({'success': True, 'settings': _restaurant_meta(manager)})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 @manager_bp.route('/dashboard/orders', methods=['GET'])
 def dashboard_orders():
@@ -649,11 +667,7 @@ def manager_close_table(table_number: int):
         order.closed_at = now_local_naive()
         db.session.commit()
         try:
-            subtotal = float(order.total_amount or 0)
-            rate = float(getattr(Manager.query.first(), "gst_rate", None) or 5)
-            gst = round(subtotal * (rate / 100.0), 2)
-            service = 0.0
-            amount = round(subtotal + gst + service, 2)
+            amount = bill_totals(order)["total"]
             log_event(
                 "payment_received",
                 f"Payment received · Order closed · Table {table_number} (Order #{order.id})",
@@ -664,9 +678,9 @@ def manager_close_table(table_number: int):
         except Exception:
             pass
         return jsonify({"success": True})
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({"error": str(e)}), 500
+        return server_error("manager request failed")
 
 @manager_bp.route('/menu', methods=['GET'])
 def get_menu():
@@ -707,11 +721,15 @@ def add_ingredient():
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    data = request.get_json()
-    
-    # Validate required fields
+    data = json_body()
+    if data is None:
+        return bad_json()
+
     if not data.get('name') or not data.get('unit'):
         return jsonify({'error': 'Name and unit are required'}), 400
+    nums, err = _validated_numbers(data, INGREDIENT_NUMBERS)
+    if err:
+        return jsonify({'error': err}), 400
     
     # Check if ingredient with same name already exists
     existing = Ingredient.query.filter_by(name=data.get('name')).first()
@@ -722,9 +740,9 @@ def add_ingredient():
         ingredient = Ingredient(
             name=data.get('name'),
             unit=data.get('unit'),
-            current_quantity=float(data.get('current_quantity', 0)),
-            purchase_price_per_unit=float(data.get('purchase_price_per_unit', 0)),
-            low_stock_threshold=float(data.get('low_stock_threshold', 0)),
+            current_quantity=nums.get('current_quantity', 0.0),
+            purchase_price_per_unit=nums.get('purchase_price_per_unit', 0.0),
+            low_stock_threshold=nums.get('low_stock_threshold', 0.0),
             is_active=True
         )
         db.session.add(ingredient)
@@ -742,9 +760,9 @@ def add_ingredient():
                 'low_stock_threshold': ingredient.low_stock_threshold
             }
         }), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/ingredients/<int:ingredient_id>', methods=['PUT'])
@@ -755,9 +773,14 @@ def edit_ingredient(ingredient_id):
     ingredient = Ingredient.query.get(ingredient_id)
     if not ingredient:
         return jsonify({'error': 'Ingredient not found'}), 404
-    
-    data = request.get_json()
-    
+
+    data = json_body()
+    if data is None:
+        return bad_json()
+    nums, err = _validated_numbers(data, INGREDIENT_NUMBERS)
+    if err:
+        return jsonify({'error': err}), 400
+
     try:
         if 'name' in data:
             # Check for duplicates (excluding self)
@@ -768,12 +791,8 @@ def edit_ingredient(ingredient_id):
         
         if 'unit' in data:
             ingredient.unit = data['unit']
-        if 'current_quantity' in data:
-            ingredient.current_quantity = float(data['current_quantity'])
-        if 'purchase_price_per_unit' in data:
-            ingredient.purchase_price_per_unit = float(data['purchase_price_per_unit'])
-        if 'low_stock_threshold' in data:
-            ingredient.low_stock_threshold = float(data['low_stock_threshold'])
+        for key, value in nums.items():
+            setattr(ingredient, key, value)
         
         db.session.commit()
         
@@ -789,9 +808,9 @@ def edit_ingredient(ingredient_id):
                 'low_stock_threshold': ingredient.low_stock_threshold
             }
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/ingredients/<int:ingredient_id>', methods=['DELETE'])
@@ -811,9 +830,9 @@ def delete_ingredient(ingredient_id):
             'success': True,
             'message': f'{ingredient.name} removed from inventory'
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -846,7 +865,12 @@ def dishes():
         })
 
     # POST: create dish
-    data = request.get_json() or {}
+    data = json_body()
+    if data is None:
+        return bad_json()
+    nums, err = _validated_numbers(data, DISH_NUMBERS)
+    if err:
+        return jsonify({'error': err}), 400
 
     # Validate required fields
     if not data.get('name'):
@@ -863,8 +887,8 @@ def dishes():
             description=data.get('description', ''),
             category=(data.get('category') or None),
             photo_path=data.get('photo_path'),
-            base_price=float(data.get('base_price', 0)),
-            selling_price=(float(data['selling_price']) if data.get('selling_price') is not None else None),
+            base_price=nums.get('base_price', 0.0),
+            selling_price=nums.get('selling_price'),
             is_visible=data.get('is_visible', True),
             is_active=True
         )
@@ -886,9 +910,9 @@ def dishes():
                 'ingredients': []
             }
         }), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/dishes/<int:dish_id>', methods=['PUT'])
@@ -899,9 +923,14 @@ def edit_dish(dish_id):
     dish = Dish.query.get(dish_id)
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
-    
-    data = request.get_json()
-    
+
+    data = json_body()
+    if data is None:
+        return bad_json()
+    nums, err = _validated_numbers(data, DISH_NUMBERS)
+    if err:
+        return jsonify({'error': err}), 400
+
     try:
         if 'name' in data:
             # Check for duplicates (excluding self)
@@ -916,10 +945,10 @@ def edit_dish(dish_id):
             dish.category = (data['category'] or None)
         if 'photo_path' in data:
             dish.photo_path = data['photo_path']
-        if 'base_price' in data:
-            dish.base_price = float(data['base_price'])
+        if 'base_price' in nums:
+            dish.base_price = nums['base_price']
         if 'selling_price' in data:
-            dish.selling_price = (float(data['selling_price']) if data['selling_price'] is not None else None)
+            dish.selling_price = nums.get('selling_price')
         if 'is_visible' in data:
             dish.is_visible = data['is_visible']
         
@@ -939,9 +968,9 @@ def edit_dish(dish_id):
                 'is_visible': dish.is_visible
             }
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/dishes/<int:dish_id>', methods=['DELETE'])
@@ -965,9 +994,9 @@ def delete_dish(dish_id):
             'success': True,
             'message': f'{dish.name} removed from menu'
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -983,12 +1012,15 @@ def add_dish_ingredient(dish_id):
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
     
-    data = request.get_json()
+    data = json_body()
+    if data is None:
+        return bad_json()
     ingredient_id = data.get('ingredient_id')
-    quantity_required = float(data.get('quantity_required', 0))
-    
     if not ingredient_id:
         return jsonify({'error': 'Ingredient ID is required'}), 400
+    quantity_required, err = parse_number(data.get('quantity_required'), 'Quantity required', exclusive_min=True)
+    if err:
+        return jsonify({'error': err}), 400
     
     # Check if ingredient exists
     ingredient = Ingredient.query.get(ingredient_id)
@@ -1023,9 +1055,9 @@ def add_dish_ingredient(dish_id):
                 'unit': ingredient.unit
             }
         }), 201
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients/<int:ing_id>', methods=['PUT'])
@@ -1041,11 +1073,16 @@ def edit_dish_ingredient(dish_id, ing_id):
     if not dish_ingredient:
         return jsonify({'error': 'Ingredient not found in this dish'}), 404
     
-    data = request.get_json()
-    
+    data = json_body()
+    if data is None:
+        return bad_json()
+    nums, err = _validated_numbers(data, RECIPE_NUMBERS)
+    if err:
+        return jsonify({'error': err}), 400
+
     try:
-        if 'quantity_required' in data:
-            dish_ingredient.quantity_required = float(data['quantity_required'])
+        if 'quantity_required' in nums:
+            dish_ingredient.quantity_required = nums['quantity_required']
         
         db.session.commit()
         
@@ -1061,9 +1098,9 @@ def edit_dish_ingredient(dish_id, ing_id):
                 'unit': ingredient.unit
             }
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients/<int:ing_id>', methods=['DELETE'])
@@ -1088,9 +1125,9 @@ def remove_dish_ingredient(dish_id, ing_id):
             'success': True,
             'message': f'{ingredient_name} removed from recipe'
         })
-    except Exception as e:
+    except Exception:
         db.session.rollback()
-        return jsonify({'error': str(e)}), 500
+        return server_error("manager request failed")
 
 
 @manager_bp.route('/dishes/<int:dish_id>/ingredients', methods=['GET'])
@@ -1127,34 +1164,7 @@ def get_dish_ingredients(dish_id):
 
 def _order_bill_json(order: Order):
     table = order.table if order else None
-
-    # Aggregate items by dish name + price across all batches
-    items = {}
-    for b in (order.batches or []):
-        for it in (b.items or []):
-            name = it.dish.name if it.dish else (it.custom_name or "Custom Dish")
-            key = f"{name}::{float(it.unit_price or 0)}"
-            if key not in items:
-                items[key] = {"name": name, "qty": 0, "unit_price": float(it.unit_price or 0)}
-            items[key]["qty"] += int(it.quantity or 0)
-
-    line_items = []
-    for v in items.values():
-        line_items.append(
-            {
-                "name": v["name"],
-                "qty": v["qty"],
-                "amount": round(v["qty"] * v["unit_price"], 2),
-            }
-        )
-    line_items.sort(key=lambda x: x["name"])
-
-    subtotal = float(order.total_amount or 0)
-    rate = float(_restaurant_meta().get('gst_rate') or 5)
-    gst = round(subtotal * (rate / 100.0), 2)
-    service = 0.0
-    total = round(subtotal + gst + service, 2)
-
+    totals = bill_totals(order)
     return {
         'restaurant': _restaurant_meta(),
         "order_id": order.id,
@@ -1162,11 +1172,11 @@ def _order_bill_json(order: Order):
         "status": order.status,
         "created_at": order.created_at.isoformat() if order.created_at else None,
         "closed_at": order.closed_at.isoformat() if order.closed_at else None,
-        "items": line_items,
-        "subtotal": subtotal,
-        "gst": gst,
-        "service_charge": service,
-        "total": total,
+        "items": totals["items"],
+        "subtotal": totals["subtotal"],
+        "gst": totals["gst"],
+        "service_charge": totals["service_charge"],
+        "total": totals["total"],
     }
 
 
