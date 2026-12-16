@@ -1,4 +1,4 @@
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, current_app, request, jsonify
 from sqlalchemy import func
 from models import db, Manager, OrderBatch, Order, OrderItem, Dish, Ingredient, RestaurantTable, DishIngredient
 from services.order_service import approve_order_batch, reject_order_batch
@@ -7,7 +7,6 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 import jwt
 from datetime import datetime, timedelta
-from config import Config
 import os
 import uuid
 from services.close_request_store import clear_close_request
@@ -333,7 +332,7 @@ def login():
         token = jwt.encode({
             'manager_id': manager.id,
             'exp': datetime.utcnow() + timedelta(hours=24)
-        }, Config.SECRET_KEY, algorithm='HS256')
+        }, current_app.config['SECRET_KEY'], algorithm='HS256')
         
         active_sessions[token] = manager.id
         return jsonify({

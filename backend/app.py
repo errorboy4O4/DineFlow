@@ -7,11 +7,12 @@ from flask import Flask, send_from_directory, jsonify
 from flask_cors import CORS
 
 from config import Config
-from models import db
+from models import db, Manager
 from sqlalchemy import text
 from seed_data import (
     ensure_default_ingredients,
     ensure_default_manager,
+    ensure_initial_manager,
     seed_dishes_if_empty,
     seed_closed_orders_feb_2026,
     seed_closed_orders_mar_2026,
@@ -43,8 +44,13 @@ except ImportError:
 app = Flask(__name__)
 app.config.from_object(Config)
 
-# CORS for frontend
-CORS(app)
+if not app.config.get("SECRET_KEY"):
+    raise RuntimeError(
+        "SECRET_KEY is not set. Copy .env.example to .env and set SECRET_KEY, e.g. "
+        "python -c \"import secrets; print(secrets.token_hex(32))\""
+    )
+
+CORS(app, resources={r"/api/*": {"origins": Config.CORS_ALLOWED_ORIGINS}})
 
 # Database
 db.init_app(app)
@@ -175,10 +181,15 @@ with app.app_context():
     # Note: we intentionally do not store "close bill requests" in DB.
     # That signal is handled via an in-memory store (see services/close_request_store.py).
 
-    # Ensure default manager exists (dev convenience; safe for existing DBs)
     try:
-        if ensure_default_manager():
-            print("Seeded: default manager (demo)")
+        if Config.DEMO_MODE:
+            if ensure_default_manager():
+                print("Seeded: default manager (demo mode)")
+        elif ensure_initial_manager(os.environ.get("INITIAL_MANAGER_EMAIL"), os.environ.get("INITIAL_MANAGER_PASSWORD")):
+            print("Seeded: initial manager from INITIAL_MANAGER_EMAIL")
+        if Manager.query.count() == 0:
+            print("WARNING: no manager account exists. Set INITIAL_MANAGER_EMAIL and "
+                  "INITIAL_MANAGER_PASSWORD (or DINEFLOW_DEMO_MODE=1) and restart.")
     except Exception as e:
         db.session.rollback()
         print(f"Seed warning: {e}")
@@ -233,4 +244,6 @@ with app.app_context():
 
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=Config.DEBUG)
+    if Config.DEBUG and Config.HOST not in ("127.0.0.1", "localhost", "::1"):
+        raise RuntimeError("Refusing to run the Werkzeug debugger on a non-loopback HOST. Unset FLASK_DEBUG or use HOST=127.0.0.1.")
+    app.run(host=Config.HOST, port=Config.PORT, debug=Config.DEBUG)

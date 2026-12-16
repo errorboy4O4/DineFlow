@@ -114,6 +114,21 @@ def ensure_default_manager() -> bool:
     return changed
 
 
+def ensure_initial_manager(email, password) -> bool:
+    """Create the first manager from env vars when no manager exists yet."""
+    email = (email or "").strip()
+    if not email or not password or Manager.query.count() > 0:
+        return False
+    db.session.add(Manager(
+        name="Manager",
+        email=email,
+        password_hash=generate_password_hash(password),
+        custom_dish_profit_margin=30.0,
+    ))
+    db.session.commit()
+    return True
+
+
 def seed_ingredients_if_empty():
     """
     Prefill 30 ingredients (dairy, meat, vegetables, spices, fruits, and one raw plant protein powder).
