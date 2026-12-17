@@ -3,7 +3,8 @@ const { computed } = Vue;
 export default {
   props: {
     session: { type: Object, default: null },
-    history: { type: Array, default: () => [] }
+    history: { type: Array, default: () => [] },
+    gstRate: { type: Number, default: 5 }
   },
   emits: ['reorder'],
   template: `
@@ -83,7 +84,7 @@ export default {
     const orderTotal = (o) => {
       const items = o?.items || [];
       const s = items.reduce((sum, it) => sum + (Number(it.unit_price || 0) * Number(it.qty || 0)), 0);
-      const gst = s * 0.05;
+      const gst = s * (Number(props.gstRate) || 0) / 100;
       return Math.round(s + gst);
     };
 

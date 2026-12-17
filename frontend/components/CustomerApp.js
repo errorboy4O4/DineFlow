@@ -102,12 +102,14 @@ export default {
             @add-to-cart="addToCart"
             @open-ai="openAi"
             @go-cart="tab = 'cart'"
+            @gst-rate="gstRate = $event"
           ></customer-menu>
 
           <customer-cart
             v-else-if="tab === 'cart'"
             :session="session"
             :items="cartItems"
+            :gst-rate="gstRate"
             @update-qty="updateCartQty"
             @remove-item="removeCartItem"
             @clear-cart="clearCart"
@@ -130,6 +132,7 @@ export default {
             v-else-if="tab === 'history'"
             :session="session"
             :history="orderHistory"
+            :gst-rate="gstRate"
             @reorder="reorderFromHistory"
           ></customer-history>
 
@@ -168,6 +171,7 @@ export default {
     const childError = ref('');
     const lastTab = ref('menu');  // for returning from AI
 
+    const gstRate = ref(5);       // restaurant GST %, sent with the menu; 5 until the menu loads
     const cartItems = ref([]);    // [{ id, name, price, qty, photo_path }]
     const activeOrder = ref(null);
     const activeOrders = ref([]);
@@ -582,6 +586,7 @@ export default {
       screen,
       tab,
       session,
+      gstRate,
       childError,
       cartItems,
       cartCount,

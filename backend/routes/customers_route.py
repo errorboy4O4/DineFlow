@@ -9,7 +9,7 @@ from services.close_request_store import set_close_request
 from services.ai_service import generate_custom_dish_recipe, generate_custom_dish_steps, normalize_category
 from services.activity_store import log_event, summarize_dishes
 from services.order_note_store import set_order_note, get_order_note
-from services.billing import custom_margin
+from services.billing import custom_margin, gst_rate
 from services.http_utils import bad_json, json_body, server_error
 
 customer_bp = Blueprint("customer", __name__)
@@ -517,9 +517,9 @@ def customer_join_table(table_number: int):
 
 @customer_bp.route("/menu", methods=["GET"])
 def customer_menu():
-    # Optional query params can be used later for auth/validation.
-    # For now we return available dishes based on inventory.
-    return jsonify({"menu": get_available_dishes()})
+    # Available dishes based on inventory, plus the GST rate so the cart can show the same
+    # tax the bill will charge (it is printed on every bill, so it is not sensitive).
+    return jsonify({"menu": get_available_dishes(), "gst_rate": gst_rate()})
 
 @customer_bp.route("/ai/custom-dish", methods=["POST"])
 def customer_ai_custom_dish():

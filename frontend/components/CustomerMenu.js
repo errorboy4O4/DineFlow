@@ -7,7 +7,7 @@ export default {
     session: { type: Object, default: null },
     cartCount: { type: Number, default: 0 }
   },
-  emits: ['add-to-cart', 'open-ai', 'go-cart'],
+  emits: ['add-to-cart', 'open-ai', 'go-cart', 'gst-rate'],
   template: `
     <div style="padding:1rem 1rem 1.25rem;">
       <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:0.75rem;margin-bottom:0.9rem;">
@@ -100,7 +100,7 @@ export default {
       </button>
     </div>
   `,
-  setup(props) {
+  setup(props, { emit }) {
     const loading = ref(true);
     const error = ref('');
     const menu = ref([]);
@@ -122,6 +122,8 @@ export default {
       try {
         const res = await api.getCustomerMenu();
         menu.value = res.menu || [];
+        const rate = Number(res.gst_rate);
+        if (Number.isFinite(rate) && rate >= 0) emit('gst-rate', rate);
       } catch (e) {
         error.value = e?.message || 'Failed to load menu';
       } finally {

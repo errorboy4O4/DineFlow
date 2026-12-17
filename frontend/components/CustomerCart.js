@@ -3,7 +3,8 @@ const { ref, computed, watch } = Vue;
 export default {
   props: {
     session: { type: Object, default: null },
-    items: { type: Array, default: () => [] }
+    items: { type: Array, default: () => [] },
+    gstRate: { type: Number, default: 5 }
   },
   emits: ['update-qty', 'remove-item', 'clear-cart', 'place-order', 'go-menu'],
   template: `
@@ -125,7 +126,7 @@ export default {
           <div>Subtotal ({{ itemCount }} items)</div><div>&#8377;{{ subtotal }}</div>
         </div>
         <div style="display:flex;justify-content:space-between;color:#6B5744;font-weight:800;margin-bottom:0.35rem;">
-          <div>GST (5%)</div><div>&#8377;{{ gst }}</div>
+          <div>GST ({{ gstLabel }}%)</div><div>&#8377;{{ gst }}</div>
         </div>
         <div style="padding-bottom:0.65rem;border-bottom:1px solid rgba(111,78,55,0.12);margin-bottom:0.65rem;"></div>
         <div style="display:flex;justify-content:space-between;align-items:baseline;">
@@ -163,7 +164,8 @@ export default {
       const s = (props.items || []).reduce((sum, it) => sum + (unitPrice(it) * Number(it.qty || 0)), 0);
       return Math.round(s);
     });
-    const gst = computed(() => Math.round(subtotal.value * 0.05));
+    const gstLabel = computed(() => Number((props.gstRate || 0).toFixed(2)));
+    const gst = computed(() => Math.round(subtotal.value * (Number(props.gstRate) || 0) / 100));
     const total = computed(() => Math.round(subtotal.value + gst.value));
 
     const lineTotal = (it) => Math.round(unitPrice(it) * Number(it.qty || 0));
@@ -203,6 +205,6 @@ export default {
       (len) => { if (len === 0) note.value = ''; }
     );
 
-    return { note, itemCount, subtotal, gst, total, unitPrice, lineTotal, inc, dec, photoSrc, dishEmoji, sendOrder, tableNumberLabel };
+    return { note, itemCount, subtotal, gst, gstLabel, total, unitPrice, lineTotal, inc, dec, photoSrc, dishEmoji, sendOrder, tableNumberLabel };
   }
 };

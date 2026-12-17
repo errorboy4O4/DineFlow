@@ -503,3 +503,14 @@ class TestAiFallback:
         with pytest.raises(RuntimeError):
             ai._gemini_generate_content({"contents": []}, api_key="k", primary_model="g-primary")
         assert self.calls == ["g-primary"]
+
+
+class TestCustomerGstRate:
+    """The customer cart estimates tax with the restaurant's real GST rate, sent with the menu."""
+
+    def test_menu_reports_default_and_configured_gst(self, app, client):
+        seed_manager(app)
+        assert client.get("/api/customer/menu").get_json()["gst_rate"] == 5.0
+        tok = login(client)
+        assert client.put("/api/manager/settings", headers=auth(tok), json={"gst_rate": 0}).status_code == 200
+        assert client.get("/api/customer/menu").get_json()["gst_rate"] == 0
