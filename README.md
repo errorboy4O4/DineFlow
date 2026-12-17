@@ -98,7 +98,7 @@ Customer scans QR → places order → Manager approves → Chef prepares → Wa
 
 | Provider | Model | Purpose |
 |---|---|---|
-| **Google Gemini** | `gemini-2.5-flash` | Custom dish generation (primary) |
+| **Google Gemini** | `gemini-3.5-flash` | Custom dish generation (primary) |
 | **Anthropic Claude** | `claude-sonnet-4-6` | Custom dish generation (fallback) |
 
 Switch providers via the `AI_PROVIDER` environment variable.

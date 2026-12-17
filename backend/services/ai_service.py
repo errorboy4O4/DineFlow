@@ -8,8 +8,8 @@ import random
 
 def _gemini_cfg():
     api_key = (os.environ.get('GOOGLE_GEMINI_API_KEY') or '').strip()
-    # Default to Gemini 2.5 Flash unless overridden via GEMINI_MODEL.
-    model = (os.environ.get('GEMINI_MODEL') or 'gemini-2.5-flash').strip()
+    # Default to Gemini 3.5 Flash unless overridden via GEMINI_MODEL.
+    model = (os.environ.get('GEMINI_MODEL') or 'gemini-3.5-flash').strip()
     
     if not api_key or api_key == 'your-google-gemini-api-key-here':
         raise RuntimeError('GOOGLE_GEMINI_API_KEY not configured. Add your actual API key to the .env file.')
