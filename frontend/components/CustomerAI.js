@@ -65,12 +65,17 @@ export default {
           <div style="margin-top:0.75rem;background:white;padding:0.7rem;border-radius:0.85rem;border:1.5px solid rgba(111,78,55,0.10);">
             <div style="font-weight:1000;color:#4A3423;margin-bottom:0.4rem;">Ingredients</div>
             <div style="display:flex;flex-direction:column;gap:0.3rem;font-weight:800;color:#6B5744;font-size:0.85rem;">
-              <div v-for="(ing, idx) in (dish.ingredients || []).slice(0,5)" :key="idx">
+              <div v-for="(ing, idx) in (showAllIngredients ? (dish.ingredients || []) : (dish.ingredients || []).slice(0,5))" :key="idx">
                 <template v-if="fmtQty(ing.qty)">
                   {{ ing.name }}: {{ fmtQty(ing.qty) }} {{ ing.unit }}
                 </template>
               </div>
-              <div v-if="(dish.ingredients || []).length > 5" style="font-style:italic;color:#9C8E84;">...and {{ (dish.ingredients || []).length - 5 }} more</div>
+              <button v-if="(dish.ingredients || []).length > 5" type="button" @click="showAllIngredients = !showAllIngredients"
+                :aria-expanded="showAllIngredients ? 'true' : 'false'"
+                style="align-self:flex-start;margin-top:0.15rem;background:none;border:none;padding:0.2rem 0;color:#6F4E37;font-weight:900;font-size:0.85rem;cursor:pointer;text-decoration:underline;text-underline-offset:3px;">
+                <template v-if="showAllIngredients"><i class="bi bi-chevron-up"></i> Show less</template>
+                <template v-else><i class="bi bi-chevron-down"></i> Show all {{ (dish.ingredients || []).length }} ingredients (+{{ (dish.ingredients || []).length - 5 }} more)</template>
+              </button>
             </div>
           </div>
 
@@ -121,6 +126,7 @@ export default {
     const error = ref('');
     const dish = ref(null);
     const showConfirmation = ref(false);
+    const showAllIngredients = ref(false);
     const confirming = ref(false);
     const success = ref('');
 
@@ -166,6 +172,7 @@ export default {
 
         if (res && res.success && res.dish) {
           dish.value = res.dish;
+          showAllIngredients.value = false;
           showConfirmation.value = false;
         } else {
           error.value = res.error || 'Failed to generate recipe.';
@@ -227,6 +234,7 @@ export default {
       error,
       dish,
       showConfirmation,
+      showAllIngredients,
       confirming,
       success,
       fmtQty,
