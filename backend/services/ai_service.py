@@ -1,19 +1,35 @@
 ﻿import os
 import json
+import logging
 import requests
 import re
 import time
 import random
 
 
+logger = logging.getLogger(__name__)
+
+# Free-tier friendly defaults; override with GEMINI_MODEL / GEMINI_FALLBACK_MODELS.
+DEFAULT_GEMINI_MODEL = "gemini-3.1-flash-lite"
+DEFAULT_GEMINI_FALLBACKS = ("gemini-3.5-flash-lite", "gemini-3.5-flash")
+# Override with CLAUDE_MODEL / CLAUDE_FALLBACK_MODELS.
+DEFAULT_CLAUDE_MODEL = "claude-sonnet-5-5"
+DEFAULT_CLAUDE_FALLBACKS = ("claude-haiku-5-5",)
+
+_PLACEHOLDER_KEY = re.compile(r"^(your|enter)[\s_-]|api[\s_-]?key[\s_-]?here|placeholder", re.IGNORECASE)
+
+
+def _real_key(env_name: str) -> str:
+    """The key from the environment, or '' when it is missing or still template text."""
+    v = (os.environ.get(env_name) or "").strip().strip('"').strip("'")
+    return "" if (not v or _PLACEHOLDER_KEY.search(v)) else v
+
+
 def _gemini_cfg():
-    api_key = (os.environ.get('GOOGLE_GEMINI_API_KEY') or '').strip()
-    # Default to Gemini 3.5 Flash unless overridden via GEMINI_MODEL.
-    model = (os.environ.get('GEMINI_MODEL') or 'gemini-3.5-flash').strip()
-    
-    if not api_key or api_key == 'your-google-gemini-api-key-here':
-        raise RuntimeError('GOOGLE_GEMINI_API_KEY not configured. Add your actual API key to the .env file.')
-    
+    api_key = _real_key('GOOGLE_GEMINI_API_KEY')
+    model = (os.environ.get('GEMINI_MODEL') or DEFAULT_GEMINI_MODEL).strip()
+    if not api_key:
+        raise RuntimeError('GOOGLE_GEMINI_API_KEY not configured. Add your API key to the .env file.')
     return api_key, model
 
 
@@ -28,25 +44,6 @@ def _gemini_error_message(data: dict) -> str:
     return (msg or "").strip()
 
 
-def _is_retryable_gemini_error(status_code: int, message: str) -> bool:
-    try:
-        sc = int(status_code or 0)
-    except Exception:
-        sc = 0
-    m = (message or "").lower()
-    if sc in (408, 425, 429, 500, 502, 503, 504):
-        return True
-    if "high demand" in m:
-        return True
-    if "resource" in m and "exhaust" in m:
-        return True
-    if "rate" in m and "limit" in m:
-        return True
-    if "overloaded" in m:
-        return True
-    return False
-
-
 def _gemini_model_candidates(primary_model: str) -> list:
     """
     Primary model is tried first. If it fails with a retryable error, we retry with backoff
@@ -58,7 +55,7 @@ def _gemini_model_candidates(primary_model: str) -> list:
     env_raw = os.environ.get("GEMINI_FALLBACK_MODELS")
     # Respect "use this model" by default: no fallback unless explicitly configured.
     if env_raw is None:
-        fallbacks = []
+        fallbacks = list(DEFAULT_GEMINI_FALLBACKS)
     else:
         env = (env_raw or "").strip()
         fallbacks = [m.strip() for m in env.split(",") if m and m.strip()] if env else []
@@ -72,6 +69,29 @@ def _gemini_model_candidates(primary_model: str) -> list:
             continue
         out.append(m)
     return out
+
+
+def _failure_action(status_code: int, message: str) -> str:
+    """What to do after a failed AI request: 'next_model', 'retry' or 'fail'.
+
+    Quota / rate limits and unavailable models move straight to the next model (another model
+    has its own quota, so waiting only delays the customer). Temporary server trouble is retried
+    once. Anything else (bad key, bad request) fails this provider.
+    """
+    try:
+        sc = int(status_code or 0)
+    except Exception:
+        sc = 0
+    m = (message or "").lower()
+    if sc == 429 or "quota" in m or ("resource" in m and "exhaust" in m) or ("rate" in m and "limit" in m):
+        return "next_model"
+    if sc == 404 or "not found" in m or "no longer available" in m or "not supported" in m or "unknown model" in m:
+        return "next_model"
+    if sc == 400 and "model" in m and ("invalid" in m or "not" in m):
+        return "next_model"
+    if sc in (408, 425, 500, 502, 503, 504, 529) or "overloaded" in m or "high demand" in m or "try again" in m:
+        return "retry"
+    return "fail"
 
 
 def _with_thinking_level(req: dict, model: str) -> dict:
@@ -101,25 +121,20 @@ def _gemini_generate_content(req: dict, *, api_key: str, primary_model: str, tim
     if not models:
         raise RuntimeError("No GEMINI_MODEL configured")
 
-    per_model_attempts = 3
-    base_sleep = 0.8
+    per_model_attempts = 2
     last_err = None
 
     for model in models:
-        req = _with_thinking_level(req, model)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+        req_m = _with_thinking_level(req, model)
+        # Key goes in a header, not the URL, so it can never end up in an error message or log.
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
         for attempt in range(per_model_attempts):
             try:
-                r = requests.post(
-                    url,
-                    headers={"Content-Type": "application/json"},
-                    json=req,
-                    timeout=timeout,
-                )
+                r = requests.post(url, headers=headers, json=req_m, timeout=timeout)
             except requests.RequestException as e:
-                last_err = RuntimeError(str(e))
-                sleep_s = min(6.0, base_sleep * (2 ** attempt)) + random.random() * 0.25
-                time.sleep(sleep_s)
+                last_err = RuntimeError(f"Gemini request failed ({type(e).__name__})")
+                time.sleep(0.5 + random.random() * 0.25)
                 continue
 
             try:
@@ -131,24 +146,21 @@ def _gemini_generate_content(req: dict, *, api_key: str, primary_model: str, tim
                 return (data or {}), model
 
             msg = _gemini_error_message(data or {})
-            retryable = _is_retryable_gemini_error(r.status_code, msg)
             last_err = RuntimeError(msg or f"AI request failed ({r.status_code})")
-
-            if not retryable:
+            action = _failure_action(r.status_code, msg)
+            logger.warning("Gemini model %s failed (%s, %s): %s", model, r.status_code, action, (msg or "")[:160])
+            if action == "next_model":
+                break
+            if action == "fail":
                 raise last_err
-
-            sleep_s = min(8.0, base_sleep * (2 ** attempt)) + random.random() * 0.35
-            time.sleep(sleep_s)
-
-        # exhausted retries: fall back to next model
+            time.sleep(0.6 + random.random() * 0.3)
 
     raise last_err or RuntimeError("AI request failed")
 
 
 def _anthropic_cfg():
-    api_key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
-    # Default to a modern Sonnet model; can be overridden via CLAUDE_MODEL.
-    model = (os.environ.get("CLAUDE_MODEL") or "claude-sonnet-4-6").strip()
+    api_key = _real_key("ANTHROPIC_API_KEY")
+    model = (os.environ.get("CLAUDE_MODEL") or DEFAULT_CLAUDE_MODEL).strip()
     if not api_key:
         raise RuntimeError("ANTHROPIC_API_KEY not configured. Add it to the .env file.")
     return api_key, model
@@ -161,23 +173,6 @@ def _anthropic_error_message(data: dict) -> str:
     if isinstance(err, dict):
         return str(err.get("message") or "").strip()
     return str(data.get("message") or "").strip()
-
-
-def _is_retryable_anthropic_error(status_code: int, message: str) -> bool:
-    try:
-        sc = int(status_code or 0)
-    except Exception:
-        sc = 0
-    m = (message or "").lower()
-    if sc in (408, 425, 429, 500, 502, 503, 504, 529):
-        return True
-    if "overloaded" in m or "high demand" in m:
-        return True
-    if "rate" in m and "limit" in m:
-        return True
-    if "try again" in m and "later" in m:
-        return True
-    return False
 
 
 def _extract_anthropic_text(resp_json: dict) -> str:
@@ -206,14 +201,7 @@ def _anthropic_model_candidates(primary_model: str) -> list:
     primary = (primary_model or "").strip()
     env_raw = os.environ.get("CLAUDE_FALLBACK_MODELS")
     if env_raw is None:
-        # Default fallback chain (Sonnet): helps when a specific Sonnet version isn't enabled on the key.
-        # Users can override with CLAUDE_FALLBACK_MODELS in .env.
-        fallbacks = [
-            "claude-sonnet-4-5-20250929",
-            "claude-sonnet-4-20250514",
-            "claude-3-7-sonnet-20250219",
-            "claude-3-sonnet-20240229",
-        ]
+        fallbacks = list(DEFAULT_CLAUDE_FALLBACKS)
     else:
         env = (env_raw or "").strip()
         fallbacks = [m.strip() for m in env.split(",") if m and m.strip()] if env else []
@@ -263,8 +251,7 @@ def _anthropic_generate_text(
     if not models:
         raise RuntimeError("No CLAUDE_MODEL configured")
 
-    attempts = 4
-    base_sleep = 0.8
+    attempts = 2
     last_err = None
 
     for m in models:
@@ -273,9 +260,8 @@ def _anthropic_generate_text(
             try:
                 r = requests.post(url, headers=headers, json=req, timeout=timeout)
             except requests.RequestException as e:
-                last_err = RuntimeError(str(e))
-                sleep_s = min(8.0, base_sleep * (2 ** attempt)) + random.random() * 0.35
-                time.sleep(sleep_s)
+                last_err = RuntimeError(f"Anthropic request failed ({type(e).__name__})")
+                time.sleep(0.5 + random.random() * 0.25)
                 continue
 
             try:
@@ -288,30 +274,38 @@ def _anthropic_generate_text(
 
             msg = _anthropic_error_message(data or {})
             last_err = RuntimeError(msg or f"AI request failed ({r.status_code})")
-
-            # If model is invalid/unsupported, don't retry it; try fallback model instead.
-            mlow = (msg or "").lower()
-            if int(r.status_code or 0) == 400 and ("model" in mlow or "not found" in mlow or "unknown" in mlow):
+            action = _failure_action(r.status_code, msg)
+            logger.warning("Claude model %s failed (%s, %s): %s", m, r.status_code, action, (msg or "")[:160])
+            if action == "next_model":
                 break
-
-            if not _is_retryable_anthropic_error(r.status_code, msg):
+            if action == "fail":
                 raise last_err
-
-            sleep_s = min(10.0, base_sleep * (2 ** attempt)) + random.random() * 0.45
-            time.sleep(sleep_s)
-
-        # exhausted retries or model invalid: fall back to next model
+            time.sleep(0.6 + random.random() * 0.3)
 
     raise last_err or RuntimeError("AI request failed")
 
 
 def _ai_provider() -> str:
     p = (os.environ.get("AI_PROVIDER") or "").strip().lower()
-    if p:
+    if p in ("gemini", "anthropic"):
         return p
-    if (os.environ.get("ANTHROPIC_API_KEY") or "").strip():
+    if _real_key("ANTHROPIC_API_KEY") and not _real_key("GOOGLE_GEMINI_API_KEY"):
         return "anthropic"
     return "gemini"
+
+
+_PROVIDER_KEYS = {"gemini": "GOOGLE_GEMINI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
+
+
+def ai_provider_chain() -> list:
+    """Providers to try in order: AI_PROVIDER first, then the other one, if each has a real key.
+
+    With no usable key at all, the primary is returned anyway so its "not configured" error surfaces.
+    """
+    primary = _ai_provider()
+    order = [primary] + [p for p in ("gemini", "anthropic") if p != primary]
+    ready = [p for p in order if _real_key(_PROVIDER_KEYS[p])]
+    return ready or [primary]
 
 
 def _extract_output_text(resp_json: dict) -> str:
@@ -537,8 +531,47 @@ def _category_rules(selected: str) -> str:
 
 
 def generate_custom_dish_recipe(payload: dict) -> dict:
-    """Generate a custom dish recipe using Google Gemini API with available ingredients."""
-    provider = _ai_provider()
+    """Generate a custom dish recipe, falling back to the next provider if one fails.
+
+    A food/non-food refusal ({"error": ...}) is a real answer and is returned as-is. A reply with
+    no ingredients is kept only if no other provider does better.
+    """
+    best, last_err = None, None
+    for provider in ai_provider_chain():
+        try:
+            result = _recipe_with_provider(payload, provider)
+        except Exception as e:
+            last_err = e
+            logger.warning("Custom dish recipe via %s failed, trying next provider: %s", provider, str(e)[:160])
+            continue
+        if not isinstance(result, dict) or result.get("error") or result.get("ingredients"):
+            return result
+        best = best or result
+    if best is not None:
+        return best
+    raise last_err or RuntimeError("AI request failed")
+
+
+def generate_custom_dish_steps(payload: dict, normalized_ingredients: list) -> dict:
+    """Generate chef-ready steps, falling back to the next provider if one fails or returns too few."""
+    best, last_err = None, None
+    for provider in ai_provider_chain():
+        try:
+            result = _steps_with_provider(payload, normalized_ingredients, provider)
+        except Exception as e:
+            last_err = e
+            logger.warning("Custom dish steps via %s failed, trying next provider: %s", provider, str(e)[:160])
+            continue
+        if len(result.get("steps") or []) >= 4:
+            return result
+        best = best or result
+    if best is not None:
+        return best
+    raise last_err or RuntimeError("AI request failed")
+
+
+def _recipe_with_provider(payload: dict, provider: str) -> dict:
+    """Generate a custom dish recipe with one provider (gemini or anthropic)."""
 
     category = (payload or {}).get('category') or ''
     user_prompt = (payload or {}).get('prompt') or ''
@@ -664,15 +697,14 @@ def generate_custom_dish_recipe(payload: dict) -> dict:
             return _extract_recipe_fallback(retry_text or text or "", default_category=str(category or ""))
 
 
-def generate_custom_dish_steps(payload: dict, normalized_ingredients: list) -> dict:
+def _steps_with_provider(payload: dict, normalized_ingredients: list, provider: str) -> dict:
     """
-    Generate chef-ready steps for a custom dish using the configured AI provider.
+    Generate chef-ready steps for a custom dish with one provider.
     This is intentionally separated from generate_custom_dish_recipe so we can
     generate steps after server-side normalization to 1-serving quantities.
 
     Returns: { "steps": [...], "notes": "..." }
     """
-    provider = _ai_provider()
     if provider == "anthropic":
         api_key, model = _anthropic_cfg()
     else:

@@ -417,3 +417,89 @@ class TestGeminiThinkingLevel:
         assert _with_thinking_level(req, "gemini-2.5-flash") is req
         explicit = {"generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}}
         assert _with_thinking_level(explicit, "gemini-3.5-flash") is explicit
+
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self._payload = payload
+
+    def json(self):
+        return self._payload
+
+
+class TestAiFallback:
+    """If one model or provider is out of quota or down, the next one answers without waiting."""
+
+    @pytest.fixture(autouse=True)
+    def _env(self, monkeypatch):
+        import services.ai_service as ai
+        monkeypatch.setattr(ai.time, "sleep", lambda s: None)
+        monkeypatch.setenv("AI_PROVIDER", "gemini")
+        monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test-gemini-key-0123456789")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key-0123456789")
+        monkeypatch.setenv("GEMINI_MODEL", "g-primary")
+        monkeypatch.setenv("GEMINI_FALLBACK_MODELS", "g-backup")
+        monkeypatch.setenv("CLAUDE_MODEL", "c-primary")
+        monkeypatch.setenv("CLAUDE_FALLBACK_MODELS", "")
+        self.calls = []
+        return ai
+
+    def _route(self, monkeypatch, replies):
+        """replies: {model_name: (status, payload)}; records every model called."""
+        import services.ai_service as ai
+
+        def fake_post(url, headers=None, json=None, timeout=None):
+            model = (json or {}).get("model") or url.split("/models/")[1].split(":")[0]
+            self.calls.append(model)
+            assert "key=" not in url  # keys travel in headers only
+            return _FakeResponse(*replies[model])
+        monkeypatch.setattr(ai.requests, "post", fake_post)
+
+    @staticmethod
+    def _gemini_ok(text):
+        return (200, {"candidates": [{"content": {"parts": [{"text": text}]}, "finishReason": "STOP"}]})
+
+    def test_quota_moves_to_next_model_without_retrying(self, monkeypatch):
+        import services.ai_service as ai
+        self._route(monkeypatch, {
+            "g-primary": (429, {"error": {"message": "You exceeded your current quota"}}),
+            "g-backup": self._gemini_ok('{"ok": true}'),
+        })
+        data, used = ai._gemini_generate_content({"contents": []}, api_key="k", primary_model="g-primary")
+        assert used == "g-backup"
+        assert self.calls == ["g-primary", "g-backup"]
+
+    def test_all_gemini_models_down_falls_back_to_claude(self, monkeypatch):
+        import services.ai_service as ai
+        steps = '{"steps": ["Heat oil", "Add onion", "Add paneer", "Simmer", "Serve"], "notes": ""}'
+        self._route(monkeypatch, {
+            "g-primary": (429, {"error": {"message": "quota"}}),
+            "g-backup": (503, {"error": {"message": "The model is overloaded"}}),
+            "c-primary": (200, {"content": [{"type": "text", "text": steps}]}),
+        })
+        out = ai.generate_custom_dish_steps({"name": "Curry"}, [{"name": "Paneer", "qty": 100, "unit": "g"}])
+        assert len(out["steps"]) == 5
+        assert self.calls == ["g-primary", "g-backup", "g-backup", "c-primary"]  # overloaded: one retry
+
+    def test_placeholder_key_is_not_used_for_fallback(self, monkeypatch):
+        import services.ai_service as ai
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "your-anthropic-api-key")
+        assert ai.ai_provider_chain() == ["gemini"]
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+        monkeypatch.setenv("AI_PROVIDER", "anthropic")
+        assert ai.ai_provider_chain() == ["gemini"]
+
+    def test_both_keys_gives_both_providers_primary_first(self, monkeypatch):
+        import services.ai_service as ai
+        assert ai.ai_provider_chain() == ["gemini", "anthropic"]
+        monkeypatch.setenv("AI_PROVIDER", "anthropic")
+        assert ai.ai_provider_chain() == ["anthropic", "gemini"]
+
+    def test_bad_key_does_not_burn_other_models(self, monkeypatch):
+        import services.ai_service as ai
+        self._route(monkeypatch, {"g-primary": (400, {"error": {"message": "API key not valid"}}),
+                                  "g-backup": self._gemini_ok("{}")})
+        with pytest.raises(RuntimeError):
+            ai._gemini_generate_content({"contents": []}, api_key="k", primary_model="g-primary")
+        assert self.calls == ["g-primary"]
