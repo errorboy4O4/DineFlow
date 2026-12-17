@@ -397,3 +397,23 @@ class TestAiDishCategory:
         text = _category_rules("Beverages")
         assert "hint" in text and "request comes first" in text
         assert all(c in text for c in MENU_CATEGORIES)
+
+
+class TestGeminiThinkingLevel:
+    """Gemini 3+ thinking tokens count against maxOutputTokens and truncated the JSON replies."""
+
+    def test_gemini3_gets_low_thinking_by_default(self, monkeypatch):
+        from services.ai_service import _with_thinking_level
+        monkeypatch.delenv("GEMINI_THINKING_LEVEL", raising=False)
+        req = {"contents": [], "generationConfig": {"maxOutputTokens": 1200}}
+        out = _with_thinking_level(req, "gemini-3.5-flash")
+        assert out["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "low"}
+        assert out["generationConfig"]["maxOutputTokens"] == 1200
+        assert "thinkingConfig" not in req["generationConfig"]  # caller's dict untouched
+
+    def test_older_models_and_explicit_config_left_alone(self):
+        from services.ai_service import _with_thinking_level
+        req = {"generationConfig": {"maxOutputTokens": 900}}
+        assert _with_thinking_level(req, "gemini-2.5-flash") is req
+        explicit = {"generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}}
+        assert _with_thinking_level(explicit, "gemini-3.5-flash") is explicit

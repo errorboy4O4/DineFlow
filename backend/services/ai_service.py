@@ -74,6 +74,24 @@ def _gemini_model_candidates(primary_model: str) -> list:
     return out
 
 
+def _with_thinking_level(req: dict, model: str) -> dict:
+    """Limit "thinking" on Gemini 3+ models.
+
+    Their thinking tokens count against maxOutputTokens: with default thinking, most of the
+    budget went to thoughts and the JSON answer was cut off (finishReason MAX_TOKENS).
+    These calls only produce short structured JSON, so a low level is enough.
+    Override with GEMINI_THINKING_LEVEL (minimal | low | medium | high); older models are left as-is.
+    """
+    if not str(model or "").startswith("gemini-3"):
+        return req
+    level = (os.environ.get("GEMINI_THINKING_LEVEL") or "low").strip().lower()
+    gen = dict((req or {}).get("generationConfig") or {})
+    if "thinkingConfig" in gen or not level:
+        return req
+    gen["thinkingConfig"] = {"thinkingLevel": level}
+    return {**req, "generationConfig": gen}
+
+
 def _gemini_generate_content(req: dict, *, api_key: str, primary_model: str, timeout: int = 120) -> tuple[dict, str]:
     """
     Call Gemini generateContent with retries + model fallback.
@@ -88,6 +106,7 @@ def _gemini_generate_content(req: dict, *, api_key: str, primary_model: str, tim
     last_err = None
 
     for model in models:
+        req = _with_thinking_level(req, model)
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         for attempt in range(per_model_attempts):
             try:
