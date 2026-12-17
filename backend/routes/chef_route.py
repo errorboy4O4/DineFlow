@@ -87,7 +87,7 @@ def chef_queue():
 
 @chef_bp.route("/items/<int:item_id>/done", methods=["POST"])
 def chef_item_done(item_id: int):
-    item = OrderItem.query.get(item_id)
+    item = db.session.get(OrderItem, item_id)
     if not item:
         return jsonify({"error": "Item not found"}), 404
 
@@ -147,7 +147,7 @@ def chef_item_done(item_id: int):
 
 @chef_bp.route("/items/<int:item_id>/recipe", methods=["GET"])
 def chef_item_recipe(item_id: int):
-    item = OrderItem.query.get(item_id)
+    item = db.session.get(OrderItem, item_id)
     if not item:
         return jsonify({"error": "Item not found"}), 404
 

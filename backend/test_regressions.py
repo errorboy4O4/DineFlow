@@ -199,7 +199,7 @@ class TestManagerJwt:
     def test_wrong_signature_rejected_even_if_registered(self, app, client):
         from datetime import timedelta
         mid = seed_manager(app)
-        tok = self._forge(app, mid, "not-the-server-key", timedelta(hours=1))
+        tok = self._forge(app, mid, "not-the-server-key-but-just-as-long-0123456789", timedelta(hours=1))
         assert client.get("/api/manager/settings", headers=auth(tok)).status_code == 401
 
     def test_logout_revokes_token(self, app, client):

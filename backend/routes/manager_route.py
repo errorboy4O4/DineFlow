@@ -770,7 +770,7 @@ def edit_ingredient(ingredient_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    ingredient = Ingredient.query.get(ingredient_id)
+    ingredient = db.session.get(Ingredient, ingredient_id)
     if not ingredient:
         return jsonify({'error': 'Ingredient not found'}), 404
 
@@ -818,7 +818,7 @@ def delete_ingredient(ingredient_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    ingredient = Ingredient.query.get(ingredient_id)
+    ingredient = db.session.get(Ingredient, ingredient_id)
     if not ingredient:
         return jsonify({'error': 'Ingredient not found'}), 400
     
@@ -920,7 +920,7 @@ def edit_dish(dish_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    dish = Dish.query.get(dish_id)
+    dish = db.session.get(Dish, dish_id)
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
 
@@ -978,7 +978,7 @@ def delete_dish(dish_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    dish = Dish.query.get(dish_id)
+    dish = db.session.get(Dish, dish_id)
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
     
@@ -1008,7 +1008,7 @@ def add_dish_ingredient(dish_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    dish = Dish.query.get(dish_id)
+    dish = db.session.get(Dish, dish_id)
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
     
@@ -1023,7 +1023,7 @@ def add_dish_ingredient(dish_id):
         return jsonify({'error': err}), 400
     
     # Check if ingredient exists
-    ingredient = Ingredient.query.get(ingredient_id)
+    ingredient = db.session.get(Ingredient, ingredient_id)
     if not ingredient:
         return jsonify({'error': 'Ingredient not found'}), 404
     
@@ -1135,7 +1135,7 @@ def get_dish_ingredients(dish_id):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
     
-    dish = Dish.query.get(dish_id)
+    dish = db.session.get(Dish, dish_id)
     if not dish:
         return jsonify({'error': 'Dish not found'}), 404
     
@@ -1220,7 +1220,7 @@ def get_order_bill(order_id: int):
     if current_manager_id() is None:
         return jsonify({'error': 'Unauthorized'}), 401
 
-    order = Order.query.get(order_id)
+    order = db.session.get(Order, order_id)
     if not order:
         return jsonify({"error": "Order not found"}), 404
 

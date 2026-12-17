@@ -233,7 +233,7 @@ def waiter_bill(table_number: int):
 
 @waiter_bp.route("/items/<int:item_id>/deliver", methods=["POST"])
 def waiter_deliver_item(item_id: int):
-    it = OrderItem.query.get(item_id)
+    it = db.session.get(OrderItem, item_id)
     if not it:
         return jsonify({"error": "Item not found"}), 404
 

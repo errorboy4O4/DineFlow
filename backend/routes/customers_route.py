@@ -777,7 +777,7 @@ def customer_place_order():
     try:
         db.session.commit()
         # Reload relationships for response
-        created = OrderBatch.query.get(batch.id)
+        created = db.session.get(OrderBatch, batch.id)
         try:
             if note:
                 set_order_note(created.id, note)
@@ -965,7 +965,7 @@ def customer_create_custom_dish_order():
         db.session.commit()
         
         # Reload for response
-        created_batch = OrderBatch.query.get(batch.id)
+        created_batch = db.session.get(OrderBatch, batch.id)
         try:
             if note:
                 set_order_note(created_batch.id, note)

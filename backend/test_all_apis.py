@@ -34,7 +34,7 @@ def _create_test_app():
     app.config["TESTING"] = True
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SECRET_KEY"] = "test-secret-key"
+    app.config["SECRET_KEY"] = "test-secret-key-0123456789abcdef-padding"  # >= 32 bytes, as HS256 recommends
     # Legacy API tests run with demo conveniences on; test_regressions.py turns it off per test.
     app.config["DEMO_MODE"] = True
 
@@ -199,7 +199,7 @@ def _delivered_order(app):
     """Seed an order where every item is already delivered."""
     ids = seed_full_order(app, batch_status="delivered", kitchen_status="delivered")
     with app.app_context():
-        it = OrderItem.query.get(ids["item_id"])
+        it = db.session.get(OrderItem, ids["item_id"])
         it.delivered_at = datetime.now()
         db.session.commit()
     return ids
@@ -596,10 +596,10 @@ class TestManagerOrders:
         tok = _mgr_setup(app, client)
         ids = seed_full_order(app, batch_status="sent")
         with app.app_context():
-            before = Ingredient.query.get(ids["ingredient_id"]).current_quantity
+            before = db.session.get(Ingredient, ids["ingredient_id"]).current_quantity
         client.patch(f"/api/manager/orders/{ids['batch_id']}/approve", headers=auth(tok))
         with app.app_context():
-            after = Ingredient.query.get(ids["ingredient_id"]).current_quantity
+            after = db.session.get(Ingredient, ids["ingredient_id"]).current_quantity
         assert after < before
 
     def test_approve_already_approved(self, app, client):
@@ -702,7 +702,7 @@ class TestManagerClosedOrders:
     def _close(self, app):
         ids = _delivered_order(app)
         with app.app_context():
-            o = Order.query.get(ids["order_id"])
+            o = db.session.get(Order, ids["order_id"])
             o.status = "closed"; o.closed_at = datetime.now()
             db.session.commit()
         return ids
@@ -1141,7 +1141,7 @@ class TestWaiterDeliver:
         ids = seed_full_order(app, batch_status="ready", kitchen_status="done")
         client.post(f"/api/waiter/items/{ids['item_id']}/deliver")
         with app.app_context():
-            it = OrderItem.query.get(ids["item_id"])
+            it = db.session.get(OrderItem, ids["item_id"])
             assert it.delivered_at is not None
             assert it.kitchen_status == "delivered"
 
@@ -1267,7 +1267,7 @@ class TestWaiterCloseTable:
     def _delivered(self, app):
         ids = seed_full_order(app, batch_status="delivered", kitchen_status="delivered")
         with app.app_context():
-            it = OrderItem.query.get(ids["item_id"])
+            it = db.session.get(OrderItem, ids["item_id"])
             it.delivered_at = datetime.now()
             db.session.commit()
         return ids
@@ -1313,7 +1313,7 @@ class TestWaiterCloseTable:
         ids = self._delivered(app)
         client.post(f"/api/waiter/tables/{ids['table_number']}/close", json={})
         with app.app_context():
-            o = Order.query.get(ids["order_id"])
+            o = db.session.get(Order, ids["order_id"])
             assert o.status == "closed"
             assert o.closed_at is not None
 
@@ -1606,7 +1606,7 @@ class TestCustomerRequestClose:
     def test_request_close_success(self, app, client):
         ids = seed_full_order(app, batch_status="delivered", kitchen_status="delivered")
         with app.app_context():
-            it = OrderItem.query.get(ids["item_id"])
+            it = db.session.get(OrderItem, ids["item_id"])
             it.delivered_at = datetime.now()
             db.session.commit()
         r = client.post("/api/customer/orders/request-close", json={

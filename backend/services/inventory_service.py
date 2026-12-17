@@ -1,8 +1,8 @@
-from models import Dish, DishIngredient, Ingredient
+from models import db, Dish, DishIngredient, Ingredient
 
 def is_dish_available(dish_id):
     """Check if dish can be ordered (all ingredients in stock)"""
-    dish = Dish.query.get(dish_id)
+    dish = db.session.get(Dish, dish_id)
     if not dish:
         return False
     
@@ -31,7 +31,7 @@ def get_available_dishes():
 
 def update_ingredient_stock(ingredient_id, quantity_change):
     """Update stock (negative for deduct)"""
-    ingredient = Ingredient.query.get(ingredient_id)
+    ingredient = db.session.get(Ingredient, ingredient_id)
     if ingredient:
         ingredient.current_quantity += quantity_change
         if ingredient.current_quantity < 0:

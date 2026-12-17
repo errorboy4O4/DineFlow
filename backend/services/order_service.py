@@ -67,7 +67,7 @@ def approve_order_batch(batch_id):
 
 def reject_order_batch(batch_id):
     """Reject: delete batch"""
-    batch = OrderBatch.query.get(batch_id)
+    batch = db.session.get(OrderBatch, batch_id)
     if batch and batch.status == 'sent':
         try:
             order = batch.order

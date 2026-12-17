@@ -34,7 +34,7 @@ def _create_test_app():
     app.config["TESTING"] = True
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SECRET_KEY"] = "test-secret-key"
+    app.config["SECRET_KEY"] = "test-secret-key-0123456789abcdef-padding"  # >= 32 bytes, as HS256 recommends
     # Legacy API tests run with demo conveniences on; test_regressions.py turns it off per test.
     app.config["DEMO_MODE"] = True
 
