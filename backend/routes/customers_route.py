@@ -6,7 +6,7 @@ import math
 from models import db, RestaurantTable, Dish, Order, OrderBatch, OrderItem, Ingredient, Manager, CustomDishIngredient
 from services.inventory_service import get_available_dishes
 from services.close_request_store import set_close_request
-from services.ai_service import generate_custom_dish_recipe, generate_custom_dish_steps
+from services.ai_service import generate_custom_dish_recipe, generate_custom_dish_steps, normalize_category
 from services.activity_store import log_event, summarize_dishes
 from services.order_note_store import set_order_note, get_order_note
 from services.billing import custom_margin
@@ -563,6 +563,14 @@ def customer_ai_custom_dish():
         if isinstance(ai_err, str) and ai_err.strip():
             return jsonify({"error": ai_err.strip()}), 400
 
+        # The request wins over the selected category: keep the AI's category when it is
+        # a real menu category, otherwise fall back to what the customer selected.
+        selected = normalize_category(category) or category.strip()
+        final_category = normalize_category(dish.get("category")) or selected
+        dish["category"] = final_category
+        dish["requested_category"] = selected
+        dish["category_changed"] = final_category != selected
+
         # Keep only ingredients we actually have, so pricing and fulfillment match inventory.
         sanitized, missing = _sanitize_custom_ingredients(dish.get("ingredients"))
         if len(sanitized) == 0:
@@ -596,7 +604,7 @@ def customer_ai_custom_dish():
             steps_obj = generate_custom_dish_steps(
                 {
                     "name": dish.get("name"),
-                    "category": dish.get("category") or category,
+                    "category": dish["category"],
                     "prompt": prompt,
                     "description": dish.get("description") or "",
                 },

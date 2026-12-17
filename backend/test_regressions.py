@@ -360,3 +360,40 @@ class TestErrorMessages:
             "table_number": 1, "table_token": token, "category": "Main Course", "prompt": "spicy paneer dish"})
         assert r.status_code == 502
         assert "ANTHROPIC" not in r.get_json()["error"]
+
+
+class TestAiDishCategory:
+    """The customer's request wins over the selected category, and the label must be a real menu category."""
+
+    def _generate(self, app, client, monkeypatch, selected, ai_category):
+        import routes.customers_route as cr
+        from conftest import seed_ingredient
+        _, token = seed_table(app, 1)
+        iid = seed_ingredient(app, "Paneer", "g", 1000, 1)
+        monkeypatch.setattr(cr, "generate_custom_dish_recipe", lambda payload: {
+            "name": "Paneer Curry", "category": ai_category, "description": "Rich curry",
+            "ingredients": [{"ingredient_id": iid, "name": "Paneer", "qty": 150, "unit": "g"}],
+        })
+        monkeypatch.setattr(cr, "generate_custom_dish_steps", lambda dish, ings: {"steps": ["Cook"], "notes": ""})
+        r = client.post("/api/customer/ai/custom-dish", json={
+            "table_number": 1, "table_token": token, "category": selected, "prompt": "spicy paneer curry"})
+        assert r.status_code == 200, r.get_json()
+        return r.get_json()["dish"]
+
+    def test_request_category_wins_and_is_reported(self, app, client, monkeypatch):
+        d = self._generate(app, client, monkeypatch, "Beverages", "Main Course")
+        assert (d["category"], d["requested_category"], d["category_changed"]) == ("Main Course", "Beverages", True)
+
+    def test_unknown_ai_category_falls_back_to_selected(self, app, client, monkeypatch):
+        d = self._generate(app, client, monkeypatch, "Beverages", "Soup")
+        assert (d["category"], d["category_changed"]) == ("Beverages", False)
+
+    def test_ai_category_spelling_is_normalised(self, app, client, monkeypatch):
+        d = self._generate(app, client, monkeypatch, "Desserts", "dessert")
+        assert (d["category"], d["category_changed"]) == ("Desserts", False)
+
+    def test_prompt_treats_selected_category_as_hint(self):
+        from services.ai_service import _category_rules, MENU_CATEGORIES
+        text = _category_rules("Beverages")
+        assert "hint" in text and "request comes first" in text
+        assert all(c in text for c in MENU_CATEGORIES)

@@ -55,6 +55,11 @@ export default {
             </div>
           </div>
 
+          <div v-if="dish.category_changed" style="margin-top:0.6rem;background:#FFF7ED;border:1.5px solid rgba(244,162,97,0.45);color:#7C4A1E;padding:0.55rem 0.7rem;border-radius:0.8rem;font-weight:800;font-size:0.82rem;line-height:1.35;">
+            <i class="bi bi-info-circle"></i>
+            Based on your request, this dish is listed under <b>{{ dish.category }}</b> instead of {{ dish.requested_category }}.
+          </div>
+
           <div style="margin-top:0.6rem;color:#6B5744;font-weight:900;font-size:0.95rem;line-height:1.4;">{{ dish.description }}</div>
 
           <div style="margin-top:0.75rem;background:white;padding:0.7rem;border-radius:0.85rem;border:1.5px solid rgba(111,78,55,0.10);">

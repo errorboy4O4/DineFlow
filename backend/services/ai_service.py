@@ -486,6 +486,37 @@ def get_available_ingredients():
         return []
 
 
+# The restaurant's menu categories (same as the seeded menu and the AI screen's dropdown).
+MENU_CATEGORIES = ("Main Course", "Starter", "Breads", "Beverages", "Desserts", "Sides", "Thali")
+
+
+def normalize_category(value) -> str:
+    """Map an AI/client category to one of MENU_CATEGORIES ('' if it matches none).
+
+    Tolerates case, spacing and singular/plural ("dessert", "Starters", "main course").
+    """
+    def key(v):
+        k = re.sub(r"[^a-z]", "", str(v or "").lower())
+        return k[:-1] if k.endswith("s") else k
+    wanted = key(value)
+    if not wanted:
+        return ""
+    for c in MENU_CATEGORIES:
+        if key(c) == wanted:
+            return c
+    return ""
+
+
+def _category_rules(selected: str) -> str:
+    return (
+        f'The customer selected the category "{selected}", but treat it only as a hint. '
+        'The customer\'s request comes first: if the request clearly describes a different kind of dish '
+        '(for example a curry when "Beverages" was selected), make what the request asks for and set '
+        '"category" to the category that really fits it.\n'
+        f'"category" MUST be exactly one of: {", ".join(MENU_CATEGORIES)}.\n'
+    )
+
+
 def generate_custom_dish_recipe(payload: dict) -> dict:
     """Generate a custom dish recipe using Google Gemini API with available ingredients."""
     provider = _ai_provider()
@@ -502,8 +533,8 @@ def generate_custom_dish_recipe(payload: dict) -> dict:
 
     prompt = (
         'You are a professional chef. Create a custom dish.\n\n'
-        f'Category: {category}\n'
-        f'Request: {user_prompt}\n\n'
+        f'Request: {user_prompt}\n'
+        + _category_rules(category) + '\n'
         'If the request is NOT about food/drink/recipes, return ONLY this JSON and nothing else:\n'
         '{ "error": "I don\\u0027t have any knowledge in this field. Ask me anything you want to eat." }\n\n'
         'Servings: 1 person only.\n'
@@ -517,7 +548,7 @@ def generate_custom_dish_recipe(payload: dict) -> dict:
         'Return ONLY this JSON:\n'
         '{\n'
         '  "name": "Dish Name",\n'
-        '  "category": "'+ category +'",\n'
+        '  "category": "one of the categories above",\n'
         '  "description": "Short vivid appetizing description (max 160 chars)",\n'
         '  "ingredients": [{"ingredient_id": ID, "name": "X", "qty": N, "unit": "unit"}]\n'
         '}'
@@ -560,8 +591,8 @@ def generate_custom_dish_recipe(payload: dict) -> dict:
         # Retry once with stricter prompt; this often fixes invalid JSON (e.g., "ingredient_id": ...).
         retry_prompt = (
             'Return ONLY valid JSON for a dish. No extra text.\n'
-            f'Category: {category}\n'
             f'Request: {user_prompt}\n'
+            + _category_rules(category) +
             'If the request is NOT about food/drink/recipes, return ONLY:\n'
             '{ "error": "I don\\u0027t have any knowledge in this field. Ask me anything you want to eat." }\n'
             'Rules:\n'
@@ -573,7 +604,7 @@ def generate_custom_dish_recipe(payload: dict) -> dict:
             '- Ingredients 6-10 items.\n\n'
             f'{ingredient_list}\n\n'
             'JSON schema:\n'
-            '{ "name": "...", "category": "' + category + '", "description": "...",'
+            '{ "name": "...", "category": "<one of the categories above>", "description": "...",'
             ' "ingredients":[{"ingredient_id":1,"name":"...","qty":1,"unit":"..."}] }'
         )
 
