@@ -13,10 +13,11 @@
 ![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?style=flat-square&logo=sqlite)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC?style=flat-square&logo=tailwind-css)
 ![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=flat-square&logo=python)
+![Gemini](https://img.shields.io/badge/AI-Gemini%20%2B%20Claude-8E75B2?style=flat-square&logo=googlegemini)
 
 <br/>
 
-[Features](#-features) · [Tech Stack](#️-tech-stack) · [Getting Started](#-getting-started) · [Architecture](#-architecture) · [API](#-api-overview) · [Testing](#-testing) · [Team](#-team)
+[Quick Start](#-quick-start) · [Features](#-features) · [Getting Started](#-getting-started) · [AI Dishes](#-ai-custom-dish-generation) · [Architecture](#-architecture) · [Testing](#-testing) · [Deployment](#-deployment) · [Troubleshooting](#-troubleshooting) · [Team](#-team)
 
 ---
 
@@ -32,11 +33,32 @@ Customer scans QR → places order → Manager approves → Chef prepares → Wa
 
 ---
 
+## ⚡ Quick Start
+
+```bash
+git clone https://github.com/errorboy4O4/DineFLow.git
+cd DineFLow
+python -m venv .venv
+.venv\Scripts\activate            # Windows  (macOS / Linux: source .venv/bin/activate)
+pip install -r requirements.txt
+copy .env.example .env             # macOS / Linux: cp .env.example .env
+```
+
+Open `.env`, set `SECRET_KEY` (generate one with `python -c "import secrets; print(secrets.token_hex(32))"`) and, for AI dishes, paste your Gemini key into `GOOGLE_GEMINI_API_KEY`. Then:
+
+```bash
+python backend/app.py
+```
+
+Open **http://localhost:5000** — with demo mode on, log in as manager with `dine@gmail.com` / `12345`.
+
+---
+
 ## ✨ Features
 
 ### 🍽️ Customer
 - Browse the full menu with live search and category filters
-- AI-powered custom dish suggestions based on dietary preferences
+- **AI custom dishes** — describe a craving, get a priced, inventory-aware dish with its full ingredient list (tap *Show all* to see every ingredient)
 - Add to cart with special instructions per item
 - Real-time order tracking with step-by-step status updates
 - Full order history with one-tap reordering
@@ -96,12 +118,12 @@ Customer scans QR → places order → Manager approves → Chef prepares → Wa
 
 ### AI Integration
 
-| Provider | Model | Purpose |
+| Provider | Default model chain | Role |
 |---|---|---|
-| **Google Gemini** | `gemini-3.5-flash` | Custom dish generation (primary) |
-| **Anthropic Claude** | `claude-sonnet-4-6` | Custom dish generation (fallback) |
+| **Google Gemini** | `gemini-3.1-flash-lite` → `gemini-3.5-flash-lite` → `gemini-3.5-flash` | Primary (set by `AI_PROVIDER`) |
+| **Anthropic Claude** | `claude-sonnet-5-5` → `claude-haiku-5-5` | Backup when its key is set |
 
-Switch providers via the `AI_PROVIDER` environment variable.
+Models and order are configurable in `.env` — see [AI Custom Dish Generation](#-ai-custom-dish-generation).
 
 > **Note:** CDN usage means the client device needs internet access to load Vue, Tailwind, Icons, and Chart.js. The app can run on LAN/hotspot, but if phones or tablets have no internet, the UI libraries may not load correctly.
 
@@ -163,7 +185,10 @@ Key settings (all documented in `.env.example`):
 | `HOST` / `PORT` | `127.0.0.1` / `5000` | Bind address. Use `HOST=0.0.0.0` for phones on the same Wi-Fi |
 | `FLASK_DEBUG` | off | Debug mode; refused when `HOST` is not loopback |
 | `CORS_ORIGINS` | `http://localhost:5000,http://127.0.0.1:5000` | Comma-separated origins allowed to call `/api/*` cross-origin |
-| `AI_PROVIDER` | `anthropic` if `ANTHROPIC_API_KEY` is set, else `gemini` | `gemini` or `anthropic`, with `GOOGLE_GEMINI_API_KEY` / `ANTHROPIC_API_KEY` |
+| `AI_PROVIDER` | `gemini` | Provider tried first: `gemini` or `anthropic` |
+| `GOOGLE_GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | — | Your API keys. Fill in at least one for AI dishes; fill in both for provider fallback |
+| `GEMINI_MODEL` / `GEMINI_FALLBACK_MODELS` | `gemini-3.1-flash-lite` / `gemini-3.5-flash-lite,gemini-3.5-flash` | Gemini models, tried in order |
+| `CLAUDE_MODEL` / `CLAUDE_FALLBACK_MODELS` | `claude-sonnet-5-5` / `claude-haiku-5-5` | Claude models, tried in order |
 | `DINEFLOW_PUBLIC_ORIGIN` | auto-detected | Origin used in QR codes (e.g. `http://192.168.137.1:5000`) |
 | `APP_TIMEZONE` | `Asia/Kolkata` | Local time for "today" and reports |
 
@@ -258,7 +283,7 @@ DineFLow/
 │   │   ├── manager_route.py            ← Manager API blueprint
 │   │   └── waiter_route.py             ← Waiter API blueprint
 │   └── services/
-│       ├── ai_service.py               ← Gemini / Claude integration
+│       ├── ai_service.py               ← Gemini / Claude calls with model & provider fallback
 │       ├── activity_store.py           ← Activity event logger
 │       ├── auth_service.py             ← Manager JWT sessions & staff tokens
 │       ├── billing.py                  ← Bill totals, GST and margin settings
@@ -381,7 +406,7 @@ cd backend
 python -m pytest -q
 ```
 
-Last verified run: **204 passed** (163 in `test_all_apis.py`, 41 in `test_regressions.py`). Re-run the command above rather than relying on this number.
+Last verified run: **215 passed, 0 warnings** (163 in `test_all_apis.py`, 52 in `test_regressions.py`). Re-run the command above rather than relying on this number. The tests never call a real AI provider — AI replies are faked.
 
 ### Run Tests for a Specific Blueprint
 
@@ -390,7 +415,7 @@ python -m pytest test_all_apis.py -v -k "Manager"    # 76 tests
 python -m pytest test_all_apis.py -v -k "Chef"       # 19 tests
 python -m pytest test_all_apis.py -v -k "Waiter"     # 33 tests
 python -m pytest test_all_apis.py -v -k "Customer"   # 35 tests
-python -m pytest test_regressions.py -v              # auth, state, inventory, billing regressions
+python -m pytest test_regressions.py -v              # auth, state, inventory, billing, AI regressions
 ```
 
 ### Notes
@@ -402,14 +427,28 @@ python -m pytest test_regressions.py -v              # auth, state, inventory, b
 
 ## 🤖 AI Custom Dish Generation
 
-The AI service generates custom recipes based on customer dietary preferences through the following pipeline:
+Customers pick a category, describe what they feel like eating, and get a dish built only from ingredients that are in stock.
 
-1. Customer describes preferences (e.g. "high-protein, no gluten, spicy")
-2. AI generates a dish name, description, and ingredient list
-3. Ingredients are mapped to existing inventory items
-4. Quantities are normalised to a single serving
-5. Selling price is calculated using the manager-defined profit margin
-6. Chef receives a ready-to-cook recipe in the kitchen display
+1. The customer picks a category and describes a craving (e.g. *"spicy paneer curry with rice"*).
+2. The AI returns a dish name, description and ingredient list. **The request wins over the category**: ask for a curry under *Beverages* and you get a curry, listed under *Main Course*, with a note telling the customer why.
+3. Ingredients are matched to the inventory; anything not in stock is dropped. Quantities are normalised to one serving.
+4. The price is calculated from ingredient cost and the manager's custom-dish margin.
+5. The AI writes 7–10 cooking steps that the chef sees in the kitchen display.
+6. The customer sees the first five ingredients and can tap **Show all** to see every one before ordering.
+
+### Fallback — customers never wait on a dead model
+
+```
+GEMINI_MODEL ─▶ GEMINI_FALLBACK_MODELS ─▶ (all Gemini models failed) ─▶ CLAUDE_MODEL ─▶ CLAUDE_FALLBACK_MODELS
+```
+
+- **Out of quota / rate-limited / model unavailable** → the next model is tried **immediately** (each model has its own quota, so waiting would only delay the customer).
+- **Temporary server error** (overloaded, 5xx) → one short retry, then the next model.
+- **Invalid API key** → that provider is skipped straight away.
+- The other provider is only used if its key is filled in; template text such as `your-api-key` is ignored.
+- If `AI_PROVIDER=anthropic`, the order is reversed (Claude first, then Gemini).
+
+Free-tier tip: Google gives each model its own daily request limit (check yours at [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit)). Put the model with the highest limit first in `GEMINI_MODEL`. One AI dish uses at least two requests (recipe + cooking steps).
 
 > **Note:** Customer order notes and manager "Recent Activity" are stored in memory while the server is running. They are temporary and will be lost on server restart.
 
@@ -434,6 +473,36 @@ The AI service generates custom recipes based on customer dietary preferences th
 - **Chef / Waiter:** outside demo mode, these APIs need a staff token. **Manager → Staff Control** puts it in the role's QR code / link (`?staff=…`); the page stores it and sends it as `X-Staff-Token`. A signed-in manager can also call them. Limitations: the token is one shared secret per role derived from `SECRET_KEY`, so it cannot be revoked per device and identifies a role, not a person; rotate `SECRET_KEY` to invalidate all staff links (this also logs managers out).
 - **Customer:** placing orders and AI dish generation require the table token from the table's QR code. Table tokens are never listed by the public API; the manual table picker only works in demo mode.
 - Error responses for server failures are generic; details go to the server log.
+
+---
+
+## 🌐 Deployment
+
+DineFlow is built to run **inside the restaurant**: one laptop or mini-PC runs `python backend/app.py`, and phones, tablets and the kitchen screen connect over the same Wi-Fi by scanning QR codes. That setup is what the app is designed and tested for, and it needs no hosting at all.
+
+If you want it reachable from the internet (for a demo link, say):
+
+- **Vercel / Netlify are not a good fit.** They run serverless functions with a temporary filesystem, so the SQLite database (orders, inventory, menu) would be wiped, and manager logins (kept in server memory) would not survive between requests.
+- **Use a host that runs a normal, always-on Python server with a persistent disk**, such as Render, Railway, Fly.io or PythonAnywhere. Set the same variables as in `.env` in the host's dashboard (never commit `.env`), set `DINEFLOW_DEMO_MODE=0` with `INITIAL_MANAGER_EMAIL` / `INITIAL_MANAGER_PASSWORD`, and serve the app with a production WSGI server (e.g. `gunicorn`, installed separately) instead of the built-in development server.
+- For many concurrent users, move from SQLite to PostgreSQL via `DATABASE_URL`.
+
+These hosting steps are guidance only; they have not been tested as part of this repository.
+
+---
+
+## 🩺 Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| Server exits with `SECRET_KEY is not set` | Copy `.env.example` to `.env` and set `SECRET_KEY`. |
+| "The AI chef is unavailable right now" | Check the server terminal — the real reason is logged there. Common ones are below. |
+| Log says `invalid x-api-key` | That is Claude's error: `AI_PROVIDER=anthropic` but the Anthropic key is wrong or missing. Set `AI_PROVIDER=gemini` or fix the key. |
+| Log says `exceeded your current quota` | The model's free-tier daily limit is used up. The app moves on to the fallback models; add more to `GEMINI_FALLBACK_MODELS` or add an Anthropic key. |
+| Log says `no longer available to new users` | Google retired that model for new keys. Pick a current one in `GEMINI_MODEL`. |
+| Phones can't open the QR links | Set `HOST=0.0.0.0`, use the laptop's Wi-Fi IP (or `DINEFLOW_PUBLIC_ORIGIN`), and allow port 5000 in the firewall. |
+| Chef / waiter page says *Staff access required* | Demo mode is off — open the page from the QR or link in **Manager → Staff Control**. |
+
+After changing `.env`, restart the server — settings are read at startup.
 
 ---
 
