@@ -8,7 +8,7 @@
 
 <br/>
 
-![Flask](https://img.shields.io/badge/Flask-3.0-black?style=flat-square&logo=flask)
+![Flask](https://img.shields.io/badge/Flask-3.1-black?style=flat-square&logo=flask)
 ![Vue 3](https://img.shields.io/badge/Vue-3.0-4FC08D?style=flat-square&logo=vue.js)
 ![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?style=flat-square&logo=sqlite)
 ![Tailwind CSS](https://img.shields.io/badge/Tailwind-CSS-38B2AC?style=flat-square&logo=tailwind-css)
@@ -96,14 +96,14 @@ Open **http://localhost:5000** — with demo mode on, log in as manager with `di
 | Technology | Version | Purpose |
 |---|---|---|
 | **Python** | 3.11+ | Primary programming language |
-| **Flask** | 3.0 | REST API server and file serving |
+| **Flask** | 3.1 | REST API server and file serving |
 | **Flask-SQLAlchemy** | 3.1 | ORM and database management |
 | **SQLite** | Embedded | Local relational database |
-| **Flask-CORS** | 4.0 | Cross-origin request handling |
+| **Flask-CORS** | 6.0 | Cross-origin request handling |
 | **PyJWT** | 2.x | Manager session authentication |
-| **Werkzeug** | 3.0 | Password hashing |
-| **python-dotenv** | 1.0 | Environment variable management |
-| **requests** | 2.31 | HTTP client for AI provider calls |
+| **Werkzeug** | 3.1 | Password hashing |
+| **python-dotenv** | 1.2 | Environment variable management |
+| **requests** | 2.34 | HTTP client for AI provider calls |
 
 ### Frontend
 
@@ -406,7 +406,7 @@ cd backend
 python -m pytest -q
 ```
 
-Last verified run: **215 passed, 0 warnings** (163 in `test_all_apis.py`, 52 in `test_regressions.py`). Re-run the command above rather than relying on this number. The tests never call a real AI provider — AI replies are faked.
+Last verified run: **216 passed, 0 warnings** (163 in `test_all_apis.py`, 53 in `test_regressions.py`). Re-run the command above rather than relying on this number. The tests never call a real AI provider — AI replies are faked.
 
 ### Run Tests for a Specific Blueprint
 
