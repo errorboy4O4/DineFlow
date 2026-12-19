@@ -36,8 +36,8 @@ Customer scans QR → places order → Manager approves → Chef prepares → Wa
 ## ⚡ Quick Start
 
 ```bash
-git clone https://github.com/errorboy4O4/DineFLow.git
-cd DineFLow
+git clone https://github.com/errorboy4O4/DineFlow.git
+cd DineFlow
 python -m venv .venv
 .venv\Scripts\activate            # Windows  (macOS / Linux: source .venv/bin/activate)
 pip install -r requirements.txt
@@ -140,8 +140,8 @@ The frontend is served by the Flask app itself, so no separate frontend server i
 ### 1 — Clone the Repository
 
 ```bash
-git clone https://github.com/errorboy4O4/DineFLow.git
-cd DineFLow
+git clone https://github.com/errorboy4O4/DineFlow.git
+cd DineFlow
 ```
 
 ### 2 — Backend Setup
@@ -249,7 +249,7 @@ Also ensure Windows Firewall allows inbound traffic on port `5000` for the activ
 ## 📁 Project Structure
 
 ```
-DineFLow/
+DineFlow/
 ├── Figma Design/                         ← UI/UX design files and mockups
 │
 ├── Milestone_Reports/                    ← Academic milestone submissions
